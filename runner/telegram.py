@@ -207,6 +207,8 @@ def manual_message(item: dict) -> str:
         lines.append(f"Por qué tú: {item['motivo']}")
     if item.get("nota"):
         lines.append(item["nota"])
+    if item.get("respuestas"):  # las que preparó el bot, para copiarlas (Telegram corta en 4096 caracteres)
+        lines.append("Respuestas listas para copiar:\n\n" + item["respuestas"][:3000])
     lines.append("Cuando la envíes: /manuales y luego /hecha N")
     return "\n".join(line for line in lines if line)
 

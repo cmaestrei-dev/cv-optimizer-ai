@@ -137,6 +137,7 @@ def apply(page, offer_url: str, cv_pdf: Path, answerer: Answerer, *, submit: boo
             missing.append(e["title"])
     if missing:
         return ApplyResult("saltada", "Preguntas de la empresa sin respuesta en tu banco ni en tu perfil", unanswered=missing)
+    prepared = {e["title"]: value for e, value in plan if e["title"] and not _system(e, contact)}
 
     resume = page.locator("input[type=file]#_systemfield_resume")
     if not resume.count():
@@ -179,16 +180,18 @@ def apply(page, offer_url: str, cv_pdf: Path, answerer: Answerer, *, submit: boo
     if empty:
         return ApplyResult("saltada", "El formulario no está completo (no se envía)", unanswered=empty[:6])
     if not submit:
-        return ApplyResult("revisada", "Modo prueba: formulario lleno y no se envió")
+        return ApplyResult("revisada", "Modo prueba: formulario lleno y no se envió", answers=prepared)
 
     page.get_by_role("button", name=re.compile(r"submit application|enviar", re.I)).first.click()
     for _ in range(30):
         time.sleep(1)
         if challenge(page):
-            return ApplyResult("verificacion", "Al enviar, Ashby pidió una verificación (captcha): termina tú la postulación")
+            return ApplyResult("verificacion", "Al enviar, Ashby pidió una verificación (captcha): postúlate tú con el CV "
+                                               "adjunto y las respuestas de abajo", answers=prepared)
         text = page.inner_text("body")
         if page.locator(".ashby-application-form-success-container").count() or DONE.search(text):
-            return ApplyResult("enviada", "Confirmada por Ashby")
+            return ApplyResult("enviada", "Confirmada por Ashby", answers=prepared)
         if SPAM.search(text):
-            return ApplyResult("verificacion", "Ashby no aceptó el envío del bot (posible spam): postúlate tú con el CV adjunto")
+            return ApplyResult("verificacion", "Ashby no aceptó el envío del bot (posible spam): postúlate tú con el CV "
+                                               "adjunto y las respuestas de abajo", answers=prepared)
     return ApplyResult("error", "Ashby no confirmó el envío: revísalo tú")
