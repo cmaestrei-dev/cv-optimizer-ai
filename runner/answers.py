@@ -250,7 +250,8 @@ SALARY_DEFAULT = 3_000_000
 INTERNSHIP_SALARY = 1_750_000
 _EXPECTED = ("aspiracion salari", "expectativa salari", "pretension salari", "salario esperado", "salario deseado",  # «salaria»: errata real
              "aspiracion economica", "expectativa economica", "cuanto esperas ganar", "cuanto aspiras", "expected salary",
-             "salary expectation", "desired salary")
+             "salary expectation", "desired salary", "expectativa de honorarios", "honorarios mensuales",
+             "aspiracion de honorarios")  # contratos por prestación de servicios
 _INTERNSHIP = re.compile(r"\b(practicante|practica|pasante|pasantia|aprendiz|intern|internship|trainee|estudiante en practica)\b")
 # Cifras en pesos: «$2.500.000», «2500000 COP», «3 millones», «2,8 a 3,2 millones». Solo cuentan si llevan moneda o si
 # van justo después de una palabra de sueldo: las ofertas hablan de «11.000.000 de transacciones» o de teléfonos.
