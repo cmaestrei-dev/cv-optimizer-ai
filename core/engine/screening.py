@@ -64,7 +64,7 @@ cifra si la tiene) conectado con lo que pide la vacante. De la empresa, solo lo 
 «impulsar», «aportar valor», «de manera eficiente», ni rayas largas (—), ni frases que cierran con un gerundio."""
 
 _STYLE_REPAIR = """Reescribe estas respuestas de un formulario de postulación para que suenen escritas por la persona, \
-con los MISMOS hechos (nada nuevo) y en el mismo idioma de su pregunta. Sin muletillas de IA, sin rayas largas y sin \
+con los MISMOS hechos (nada nuevo) y COMPLETAS en el idioma de su pregunta (si la pregunta está en inglés, todo en inglés). Sin muletillas de IA, sin rayas largas y sin \
 cerrar frases con un gerundio. Devuelve una respuesta por pregunta, en el mismo orden.
 
 {items}"""
@@ -76,6 +76,22 @@ _ENGLISH = re.compile(r"\b(you|your|what|why|how|tell|describe|are|have|the|and)
 def _language(question: str) -> str:
     """«en» si la pregunta está en inglés (sin tildes ni «¿» y con palabras comunes del inglés); si no, «es»."""
     return "en" if _ENGLISH.search(question) and not re.search(r"[áéíóúñ¿¡]", question.lower()) else "es"
+
+
+_ES_WORDS = {"de", "la", "que", "el", "en", "y", "con", "los", "las", "para", "por", "mi", "una", "del", "como", "es"}
+_EN_WORDS = {"the", "and", "to", "of", "in", "with", "my", "for", "a", "an", "i", "is", "that", "on", "at"}
+
+
+def _answer_problems(question: str, answer: str) -> list[str]:
+    """Lo que hace sonar a IA una respuesta (las reglas de las viñetas del CV) y responder en otro idioma que la
+    pregunta (pasó en producción el 2026-11-28: «Me entusiasma… Addi, Colombia's fastest-growing marketplace»)."""
+    language = _language(question)
+    problems = style_problems(answer, "", language)
+    words = re.findall(r"[a-záéíóúñü]+", answer.lower())
+    spanish, english = sum(w in _ES_WORDS for w in words), sum(w in _EN_WORDS for w in words)
+    if language == "en" and spanish > english:
+        problems.append("está en español: la pregunta está en inglés, respóndela en inglés")
+    return problems
 
 
 def _vacancy_text(vacancy: VacancyAnalysis | None) -> str:
@@ -136,7 +152,7 @@ def answer_screening(
     items = [(answers[i] if i < len(answers) else ScreeningAnswer(question=q, needs_you=True, note="Sin respuesta; complétala tú"))
              .model_copy(update={"question": q}) for i, q in enumerate(questions)]
     # Lo que suena a IA (las mismas reglas que las viñetas del CV) se reescribe una vez; lo que queda se limpia sin IA.
-    styled = {i: style_problems(it.answer, "", _language(it.question)) for i, it in enumerate(items) if it.answer.strip()}
+    styled = {i: _answer_problems(it.question, it.answer) for i, it in enumerate(items) if it.answer.strip()}
     styled = {i: p for i, p in styled.items() if p}
     if styled:
         listing = "\n".join(f"{n}. Pregunta: {items[i].question} | Respuesta: {items[i].answer} | Problemas: {'; '.join(p)}"
@@ -147,7 +163,7 @@ def answer_screening(
             fixed = []
         for (i, _), new in zip(styled.items(), fixed, strict=False):
             text = new.answer.strip()
-            if text and not check(items[i].question, text) and not style_problems(text, "", _language(items[i].question)):
+            if text and not check(items[i].question, text) and not _answer_problems(items[i].question, text):
                 items[i] = items[i].model_copy(update={"answer": text})
     results = []
     for item in items:
