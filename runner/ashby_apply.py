@@ -20,7 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from runner.answers import bank_answer, negative, pick_option
-from runner.greenhouse_apply import DONE, WHY, Field, challenge, from_profile
+from runner.greenhouse_apply import DONE, WHY, Field, challenge, from_profile, human_only
 from runner.linkedin import ApplyResult, Question
 
 Answerer = Callable[[list[Question]], dict[str, str]]
@@ -108,6 +108,8 @@ def apply(page, offer_url: str, cv_pdf: Path, answerer: Answerer, *, submit: boo
         return ApplyResult("saltada", "La oferta no tiene formulario de postulación (¿cerrada?)")
     if challenge(page):
         return ApplyResult("verificacion", "El portal pidió una verificación (captcha): postúlate tú")
+    if reason := human_only([" ".join([e["title"], *e["options"]]) for e in entries]):  # títulos y opciones, no avisos
+        return ApplyResult("saltada", "Esta postulación la envías tú (lo pide el formulario)", follow_up=reason)
 
     # Primero las respuestas (sin tocar la página): si falta alguna obligatoria, no se llena nada.
     plan: list[tuple[dict, str]] = []

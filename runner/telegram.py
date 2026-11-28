@@ -257,7 +257,7 @@ def notify(text: str) -> bool:
 
 def pending_questions(state: State) -> list[str]:
     """Las preguntas de filtro de las vacantes saltadas que todavía no tienen respuesta en el banco."""
-    from runner.answers import bank_answer
+    from runner.answers import bank_answer, bot_check
 
     bank = {**_bank(), **extra_answers()}
     seen, out = set(), []
@@ -266,7 +266,7 @@ def pending_questions(state: State) -> list[str]:
             continue
         for q in v.get("preguntas") or []:
             key = normalize(q)
-            if key and key not in seen and bank_answer(q, bank) is None:
+            if key and key not in seen and bank_answer(q, bank) is None and not bot_check(q):  # esas no se preguntan
                 seen.add(key)
                 out.append(q)
     return out
