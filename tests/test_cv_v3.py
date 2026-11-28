@@ -285,3 +285,22 @@ def test_an_english_answer_may_translate_a_spanish_acronym():
                                                         {"question": "q", "answer": "I used SAP every day"}]})
     ok, invented = answer_screening(llm, ["Tell us about your work with AI", "Have you used SAP?"], profile)
     assert not ok.needs_you and invented.needs_you  # «AI» es «IA»; SAP no está en el perfil
+
+
+def test_a_spanish_answer_to_an_english_question_is_rewritten():
+    # Producción, 2026-11-28: «Me entusiasma la oportunidad de construir interfaces en Addi, Colombia's fastest-growing…»
+    from unittest.mock import MagicMock
+
+    from core.engine.screening import _answer_problems, answer_screening
+
+    question = "What excites you about the opportunity to join Addi?"
+    assert any("inglés" in p for p in _answer_problems(question, "Me entusiasma construir interfaces de usuario en Addi"))
+    assert _answer_problems(question, "I like building payment flows for the people who use them") == []
+    llm = MagicMock()
+    llm.label = "fake:model"
+    llm.complete.side_effect = [
+        json.dumps({"answers": [{"question": "q", "answer": "Me entusiasma la facturación del concesionario"}]}),
+        json.dumps({"answers": [{"question": "q", "answer": "I run the dealership's billing every month"}]}),
+    ]
+    (answer,) = answer_screening(llm, [question], _profile())
+    assert answer.answer == "I run the dealership's billing every month"
