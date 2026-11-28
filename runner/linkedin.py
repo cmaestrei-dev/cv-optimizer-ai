@@ -99,6 +99,7 @@ class ApplyResult:
     screenshot: str = ""
     follow_up: str = ""  # algo que solo la persona puede hacer después (p. ej. seguir en el sitio de la empresa)
     answers: dict[str, str] = field(default_factory=dict)  # pregunta → lo que respondió el bot (para copiarlo si termina ella)
+    target: str = ""  # «externa»: el formulario de la empresa al que lleva «Solicitar» (leído del enlace, sin abrirlo)
 
 
 Answerer = Callable[[list[Question]], dict[str, str]]
@@ -242,6 +243,17 @@ def _limit_notice(page) -> str:
     return ""
 
 
+def external_target(page) -> str:
+    """Adónde lleva «Solicitar» en una vacante sin «Solicitud sencilla»: LinkedIn envuelve el formulario de la empresa
+    en /safety/go/?url=…, así que se lee del enlace sin abrirlo (verificado el 2026-11-28: Canonical → Greenhouse)."""
+    from runner.linkedin_posts import link_target
+
+    hrefs = page.locator("a[href*='/safety/go/']").evaluate_all(
+        "els => els.filter(a => /^(solicitar|apply)/i.test((a.innerText || a.getAttribute('aria-label') || '').trim()))"
+        ".map(a => a.href)")
+    return next((t for t in map(link_target, hrefs) if t and "linkedin.com" not in t), "")
+
+
 def apply(page, job_url: str, cv_pdf: Path, answerer: Answerer, *, submit: bool, shots: Path | None = None) -> ApplyResult:
     page.goto(job_url, wait_until="domcontentloaded")
     time.sleep(5)
@@ -255,7 +267,8 @@ def apply(page, job_url: str, cv_pdf: Path, answerer: Answerer, *, submit: bool,
         return ApplyResult("saltada", "La vacante ya no recibe solicitudes")
     button = page.get_by_role("button", name=EASY).filter(visible=True).first  # el diseño nuevo trae uno oculto
     if not button.count():
-        return ApplyResult("externa", "Sin «Solicitud sencilla» (postulación en la página de la empresa)")
+        return ApplyResult("externa", "Sin «Solicitud sencilla» (postulación en la página de la empresa)",
+                           target=external_target(page))
     button.click(no_wait_after=True)  # abre el diálogo y cambia la dirección: no se espera esa navegación
     dialog = page.get_by_role("dialog").first
     try:

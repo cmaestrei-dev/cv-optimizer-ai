@@ -490,6 +490,8 @@ def _answerer(api: Api, conf: cfg.Config, application_id: int, *, units: bool = 
     def answer(questions) -> dict[str, str]:
         out, ask = {}, []
         for q in questions:
+            if answers.bot_check(q.label):  # «¿Postulas con un programa automático?»: nunca se responde
+                continue
             if answers.asks_expected_salary(q.label):  # nunca la cifra fija del banco en una práctica
                 if (value := salary(q)) is not None:
                     out[q.label] = value
@@ -545,6 +547,8 @@ def _answerable(q: str, conf: cfg.Config, extra: dict | None = None) -> bool:
     """¿El banco (o la regla de experiencia) ya responde esta pregunta?"""
     from runner import answers
 
+    if answers.bot_check(q):  # nunca: esa vacante la envía la persona
+        return False
     if answers.bank_answer(q, {**conf.answers, **(extra or {})}) is not None:
         return True
     return conf.no_evidence == "si" and (answers.asks_experience(q) or answers.is_years(q))
@@ -594,6 +598,52 @@ def _hand_over(api: Api, v: dict, name: str, note: str, answers: dict[str, str] 
     print(f"    Para ti: {note}" + (" (te lo mandé por Telegram)" if sent else ""))
 
 
+def _outside_module(url: str):
+    """El módulo que postula sin cuenta en el sitio al que lleva una vacante de LinkedIn (Ashby o Greenhouse)."""
+    from runner import ashby_apply, greenhouse_apply
+
+    if ashby_apply.application_url(url):
+        return ashby_apply
+    if greenhouse_apply.parse_url(url) and "greenhouse.io" in url:
+        return greenhouse_apply
+    return None
+
+
+def _apply_outside(page, result, v: dict, *, api: Api, answerer, submit: bool):
+    """Una vacante de LinkedIn sin «Solicitud sencilla»: si «Solicitar» lleva a Ashby o Greenhouse, el bot la postula
+    allá con el mismo CV (2026-11-28). Lo que no pueda terminar (código de Greenhouse, captcha, error), y los demás
+    sitios, pasan a la persona con el enlace directo y las respuestas ya preparadas. Nunca pausa LinkedIn: lo que
+    pasó fue en otro sitio."""
+    from runner.linkedin import ApplyResult
+
+    by_hand = (f"En LinkedIn esta vacante se postula en el sitio de la empresa: {result.target}" if result.target else
+               "En LinkedIn esta vacante se postula en el sitio de la empresa: abre el enlace, pulsa «Solicitar»") \
+        + " y usa el CV adjunto."
+    from runner import greenhouse_apply
+
+    result.target = greenhouse_apply.resolve(result.target) if result.target else ""  # grnh.se/… → la oferta
+    module = _outside_module(result.target) if result.target else None
+    if module is None:
+        result.follow_up = by_hand
+        return result
+    try:
+        contact = (api.get("/profile") or {}).get("contact") or {}
+        out = module.apply(page, result.target, Path(v["cv"]), answerer, submit=submit, contact=contact, overrides={},
+                           cover=lambda: _cover_letter(api, v["app"]))
+    except Exception as e:  # noqa: BLE001 — si falla allá, la persona la termina
+        out = ApplyResult("error", f"Falló al llenar el formulario: {str(e)[:150]}")
+    site = module.__name__.rsplit(".", 1)[-1].split("_")[0].capitalize()
+    print(f"    {site}: {out.status}{': ' + out.detail if out.detail else ''}")
+    if out.status in ("enviada", "revisada", "ya_postulada") or (out.status == "saltada" and out.unanswered):
+        out.target = result.target
+        return out
+    detail = out.detail if out.status == "verificacion" else ""
+    follow_up = (f"{out.follow_up} Formulario: {result.target}" if out.follow_up
+                 else f"{detail}. Formulario: {result.target}" if detail else by_hand)
+    return ApplyResult("externa", f"{site}: {out.detail}", target=result.target, answers=out.answers,
+                       follow_up=follow_up + (" Abajo van las respuestas que preparé." if out.answers else ""))
+
+
 def _apply_portal(page, portal: str, pending, *, conf: cfg.Config, api: Api, state: State, submit: bool, limit: int) -> None:
     """Postula a las preparadas de un portal. Se detiene ante una verificación, el tope o una sesión perdida."""
     import importlib
@@ -625,11 +675,10 @@ def _apply_portal(page, portal: str, pending, *, conf: cfg.Config, api: Api, sta
             print(f"Paro {name} 24 horas. Si fue una verificación, entra tú a {name} y complétala.")
             break
         if (result.status == "externa" and portal == "linkedin" and not result.follow_up
-                and (v.get("puntaje") or 0) >= EXTERNAL_MIN_SCORE):  # ya tiene su CV: que la persona la envíe
-            result.follow_up = ("En LinkedIn esta vacante se postula en el sitio de la empresa: abre el enlace, pulsa "
-                                "«Solicitar» y usa el CV adjunto.")
+                and (v.get("puntaje") or 0) >= EXTERNAL_MIN_SCORE):  # ya tiene su CV: el bot o la persona la envían
+            result = _apply_outside(page, result, v, api=api, answerer=answerer, submit=submit)
         if result.follow_up:
-            _hand_over(api, v, name, result.follow_up)
+            _hand_over(api, v, name, result.follow_up, result.answers)
         if result.status in ("sin_espacio", "perfil"):
             print(f"Paro {name}: {result.detail}")
             break
@@ -638,8 +687,9 @@ def _apply_portal(page, portal: str, pending, *, conf: cfg.Config, api: Api, sta
             print(f"Sin sesión de {name}: python -m runner entrar {portal}")
             break
         if result.status == "enviada":
-            try:
-                api.post(f"/applications/{v['app']}/sent", {"cv_id": v["cv_id"], "platform": name})
+            try:  # una de LinkedIn postulada en Ashby o Greenhouse se registra como en la página de la empresa
+                api.post(f"/applications/{v['app']}/sent", {"cv_id": v["cv_id"],
+                                                            "platform": "Página de la empresa" if result.target else name})
             except ApiError as e:
                 print(f"    Enviada en {name}, pero la app no la registró: {e.detail}")
             state.mark(job_id, "enviada", portal=portal, **{k: v[k] for k in ("app", "cv", "cv_id", "url", "puntaje")})
@@ -1502,6 +1552,8 @@ def _auto_apply_watched(api: Api, conf: cfg.Config, state: State, sites, *, subm
                 elif result.status in ("saltada", "ya_postulada", "error"):
                     rec["estado"] = result.status
                     rec["preguntas"], rec["detalle"] = result.unanswered[:6], result.detail[:200]
+                    if result.follow_up:  # p. ej. la empresa pide respuestas sin IA: la envía la persona
+                        _hand_over(api, rec, site.name, result.follow_up, result.answers)
                 state.save()
                 if n < len(todo) - 1:
                     _time.sleep(random.uniform(20, 40) if result.status == "enviada" else random.uniform(3, 8))

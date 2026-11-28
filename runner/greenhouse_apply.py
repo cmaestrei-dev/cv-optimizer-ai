@@ -17,12 +17,13 @@ import json
 import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from runner.answers import bank_answer, negative, pick_option
+from runner.answers import bank_answer, bot_check, negative, pick_option
 from runner.linkedin import ApplyResult, Question
 from runner.teamtailor_apply import _split_name
 
@@ -48,6 +49,23 @@ _LINKEDIN = re.compile(r"linked\s*in", re.I)
 _GITHUB = re.compile(r"git\s*hub", re.I)
 _WEBSITE = re.compile(r"website|portfolio|portafolio|sitio web|personal site", re.I)
 _CITY = re.compile(r"^(location|city|ubicaci[oó]n|ciudad)\b|where are you (based|located)|d[oó]nde vives", re.I)
+# La empresa pide respuestas escritas por la persona, sin IA (Canonical, 2026-11-28): el bot no la postula.
+OWN_WORDS = re.compile(r"own words|propias palabras|use of (ai|artificial intelligence)|ai[- ]generated|chatgpt|"
+                       r"sin (usar )?(la )?(ia|inteligencia artificial)|plagiari", re.I)
+BY_HAND = ("Esta empresa pide respuestas escritas por ti, sin IA (lo dice su formulario): postúlate tú con el CV "
+           "adjunto.")
+BY_HAND_BOT = ("Esta empresa pregunta si postulas con un programa automático o pide confirmar que eres humano: el bot no "
+               "responde eso. Postúlate tú con el CV adjunto.")
+
+
+def human_only(labels: list[str]) -> str:
+    """Por qué esta postulación la tiene que enviar la persona (pide respuestas sin IA, o trae un control contra
+    bots), o «» si el bot puede."""
+    if any(bot_check(label) for label in labels):
+        return BY_HAND_BOT
+    if any(OWN_WORDS.search(label) for label in labels):
+        return BY_HAND
+    return ""
 WHY = re.compile(r"\bwhy\b|por qu[eé]|excite|motiva|interest", re.I)
 
 
@@ -77,6 +95,27 @@ def form_fields(data: dict) -> list[Field]:
         out.append(Field(first["name"], label, first.get("type", ""), bool(q.get("required")),
                          [str(v.get("label", "")).strip() for v in first.get("values") or []]))
     return out
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def resolve(url: str, *, timeout: int = 10) -> str:
+    """El enlace corto de Greenhouse (grnh.se/…) a la oferta a la que lleva; cualquier otro enlace, tal cual. Solo lee
+    la redirección (un HEAD a grnh.se): no abre la oferta ni sigue a otros sitios."""
+    if urllib.parse.urlparse(url).hostname != "grnh.se":
+        return url
+    request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        urllib.request.build_opener(_NoRedirect).open(request, timeout=timeout)
+    except urllib.error.HTTPError as e:
+        location = e.headers.get("Location", "")
+        return location if location.startswith("https://") else url
+    except OSError:
+        return url
+    return url
 
 
 def fetch(board: str, job: str, *, timeout: int = 20) -> dict | None:
@@ -146,6 +185,8 @@ def apply(page, offer_url: str, cv_pdf: Path, answerer: Answerer, *, submit: boo
     if data is None:
         return ApplyResult("saltada", "La oferta ya no está publicada")
     fields = form_fields(data)
+    if reason := human_only([f.label for f in fields]):
+        return ApplyResult("saltada", "Esta postulación la envías tú (lo pide el formulario)", follow_up=reason)
 
     # Primero las respuestas (sin tocar la página): si falta alguna obligatoria, no se llena nada.
     answers: dict[str, str] = {}

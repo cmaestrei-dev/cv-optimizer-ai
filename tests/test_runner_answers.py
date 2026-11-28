@@ -156,3 +156,12 @@ def test_internship_period_is_the_nearest_to_today():
     assert answers.pick_option("Bueno", ["Sí", "No"]) is None  # antes: «No», porque «no» está dentro de «bueno»
     owner = "Sí, desde ya: el periodo más cercano"  # el valor del banco del dueño
     assert answers.pick_option(owner, ["Sí", "No"]) == "Sí" and answers.pick_option(owner, ["2099 I", "2099 II"]) == "2099 I"
+
+
+def test_anti_bot_questions_are_never_answered():
+    # Zone & Co (2026-11-28): responderlas sería mentir o burlar el control; tampoco se le preguntan a la persona.
+    assert answers.bot_check("Are you applying via an automated script or spoofing?")
+    assert answers.bot_check("To confirm you are a human applicant, please select the THIRD option from the list below.")
+    assert answers.bot_check("¿Eres humano? Confirma que no eres un robot") and answers.bot_check("No soy un robot")
+    assert not answers.bot_check("¿Cuántos años de experiencia tienes en automatización de pruebas?")
+    assert not answers.bot_check("Do you have experience with automated testing tools?")

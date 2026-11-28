@@ -22,6 +22,18 @@ def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[*¿?¡!:]", " ", text)).strip()
 
 
+# Preguntas contra bots (Zone & Co, 2026-11-28: «Are you applying via an automated script or spoofing?», «To confirm you
+# are a human applicant, select the THIRD option»). El bot nunca las responde: sería mentir o burlar el control. Tampoco
+# se le preguntan a la persona por Telegram (si respondiera «No», el bot mentiría al enviar): esa vacante la envía ella.
+BOT_CHECK = re.compile(r"automated (script|tool|application)|spoofing|human applicant|confirm (that )?you are (a )?human|"
+                       r"are you (a )?(human|robot|bot)\b|not a (robot|bot)|no soy un robot|eres (un )?humano|"
+                       r"(script|bot|programa) autom[aá]tico", re.I)
+
+
+def bot_check(question: str) -> bool:
+    return bool(BOT_CHECK.search(question or ""))
+
+
 def bank_answer(question: str, bank: dict[str, str]) -> str | None:
     """Respuesta del banco: cada clave es una lista de patrones separados por «|» (sin tildes)."""
     q = normalize(question)

@@ -263,3 +263,76 @@ def test_greenhouse_security_code_goes_to_the_person_with_the_answers_ready(chro
     message = telegram.manual_message({"titulo": "SDET", "empresa": "Acme", "url": GH_URL, "nota": result.detail,
                                        "respuestas": "\n\n".join(f"• {q}\n{a}" for q, a in result.answers.items())})
     assert "Respuestas listas para copiar" in message and COVER in message
+
+
+def test_linkedin_reads_where_apply_leads_without_opening_it(chromium):
+    from runner import linkedin
+
+    page = chromium.new_page()
+    page.route("**/*", lambda route, request: route.abort())
+    page.set_content("""<a href="https://www.linkedin.com/company/acme">Acme</a>
+      <a aria-label="Solicitar en el sitio web de la empresa"
+         href="https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fjob-boards%2Egreenhouse%2Eio%2Fcanonical%2Fjobs%2F4647417%3Fgh_src%3D1&urlhash=x">Solicitar</a>""")
+    assert linkedin.external_target(page) == "https://job-boards.greenhouse.io/canonical/jobs/4647417?gh_src=1"
+    page.set_content('<a href="/service-marketplace/create-project/">Solicitar evaluación</a>')
+    assert linkedin.external_target(page) == ""
+    page.close()
+
+
+def test_a_linkedin_job_that_leads_to_ashby_or_greenhouse_is_applied_there(monkeypatch, tmp_path):
+    from runner import __main__ as cli
+    from runner.linkedin import ApplyResult
+
+    class Api:
+        def get(self, path):
+            return {"contact": CONTACT}
+
+        def post(self, path, body=None):
+            return {"text": COVER}
+
+    v = {"app": 7, "cv": str(tmp_path / "cv.pdf"), "url": "https://www.linkedin.com/jobs/view/1/"}
+    externa = lambda target: ApplyResult("externa", "Sin «Solicitud sencilla»", target=target)  # noqa: E731
+    monkeypatch.setattr(ashby, "apply", lambda page, url, cv, answerer, **k: ApplyResult("enviada", "Confirmada por Ashby"))
+    sent = cli._apply_outside(None, externa(ASHBY_URL), v, api=Api(), answerer=lambda qs: {}, submit=True)
+    assert sent.status == "enviada" and sent.target == ASHBY_URL
+    code = ApplyResult("verificacion", "Greenhouse pide verificar tu correo con un código", answers={"Why?": COVER})
+    monkeypatch.setattr(gh, "apply", lambda page, url, cv, answerer, **k: code)
+    handed = cli._apply_outside(None, externa(GH_URL), v, api=Api(), answerer=lambda qs: {}, submit=True)
+    assert handed.status == "externa" and GH_URL in handed.follow_up and handed.answers == {"Why?": COVER}  # no pausa LinkedIn
+    other = cli._apply_outside(None, externa("https://careers.acme.com/jobs/9"), v, api=Api(), answerer=lambda qs: {}, submit=True)
+    assert other.status == "externa" and "https://careers.acme.com/jobs/9" in other.follow_up
+
+
+def test_a_form_that_forbids_ai_answers_goes_to_the_person(chromium, cv):
+    # Caso real (Canonical, 2026-11-28): «I agree to use only my own words… the use of AI…». El bot escribe con IA: no
+    # puede aceptar eso. La vacante pasa a la persona con el CV, sin tocar la página.
+    own = {"questions": [*GH_API["questions"], {"label": "During this application process I agree to use only my own words. "
+                                                         "I understand that plagiarism, the use of AI is not permitted",
+                                                "required": True, "fields": [{"name": "question_9", "type": "multi_value_single_select",
+                                                                              "values": [{"label": "Yes"}, {"label": "No"}]}]}]}
+    page = open_page(chromium, "job-boards.greenhouse.io", FakeGreenhouse().handle)
+    result = gh.apply(page, GH_URL, cv, gh_answerer, submit=True, contact=CONTACT, overrides={}, fetcher=lambda b, j: own)
+    assert result.status == "saltada" and "sin IA" in result.follow_up and page.url == "about:blank"
+    assert not gh.OWN_WORDS.search("To keep interviews seamless we use an AI Notetaker to record them")  # el de Addi, no
+    # Zone & Co (2026-11-28): preguntas contra bots. Responderlas sería mentir o burlar el control.
+    assert "programa automático" in gh.human_only(["Are you applying via an automated script or spoofing?"])
+    assert gh.human_only(["To confirm you are a human applicant, please select the THIRD option from the list below."])
+    assert gh.human_only(["Why do you want to join Acme?", "English Level"]) == ""
+
+
+def test_greenhouse_short_links_are_resolved_without_opening_the_offer(monkeypatch):
+    import urllib.error
+    from email.message import Message
+
+    def opener(*handlers):
+        class Opener:
+            def open(self, request, timeout):
+                assert request.get_method() == "HEAD" and request.full_url == "https://grnh.se/abc"
+                headers = Message()
+                headers["Location"] = "https://job-boards.greenhouse.io/zone/jobs/55?gh_src=abc"
+                raise urllib.error.HTTPError(request.full_url, 301, "Moved", headers, None)
+        return Opener()
+
+    monkeypatch.setattr(gh.urllib.request, "build_opener", opener)
+    assert gh.resolve("https://grnh.se/abc") == "https://job-boards.greenhouse.io/zone/jobs/55?gh_src=abc"
+    assert gh.resolve("https://careers.acme.com/jobs/9") == "https://careers.acme.com/jobs/9"  # otros, tal cual
