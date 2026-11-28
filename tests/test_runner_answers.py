@@ -165,3 +165,13 @@ def test_anti_bot_questions_are_never_answered():
     assert answers.bot_check("¿Eres humano? Confirma que no eres un robot") and answers.bot_check("No soy un robot")
     assert not answers.bot_check("¿Cuántos años de experiencia tienes en automatización de pruebas?")
     assert not answers.bot_check("Do you have experience with automated testing tools?")
+
+
+def test_more_ways_to_ask_for_pay_but_not_a_wider_experience_rule():
+    # Preguntas pendientes reales (2026-11-28) que no se reconocían.
+    # «¿Has integrado…?» / «¿Has realizado…?» NO entran en la regla de experiencia: con `sin_evidencia = "si"` el bot
+    # afirmaría integraciones (Avaya, contact center) que el perfil no muestra. Las responde la persona.
+    assert not answers.asks_experience("¿Has realizado integraciones específicamente con la plataforma Avaya?")
+    assert answers.asks_expected_salary("¿Cuál es tu expectativa de honorarios mensuales en pesos colombianos (COP), bajo la "
+                                        "modalidad de prestación de servicios?")
+    assert answers.asks_expected_salary("cual seria tu aspiracion salaria")

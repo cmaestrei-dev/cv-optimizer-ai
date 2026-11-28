@@ -336,3 +336,11 @@ def test_greenhouse_short_links_are_resolved_without_opening_the_offer(monkeypat
     monkeypatch.setattr(gh.urllib.request, "build_opener", opener)
     assert gh.resolve("https://grnh.se/abc") == "https://job-boards.greenhouse.io/zone/jobs/55?gh_src=abc"
     assert gh.resolve("https://careers.acme.com/jobs/9") == "https://careers.acme.com/jobs/9"  # otros, tal cual
+
+
+def test_linkedin_knows_every_way_it_says_closed():
+    from runner import linkedin
+
+    for text in ("Ya no se aceptan solicitudes", "No se aceptan solicitudes en estos momentos", "No longer accepting applications"):
+        assert linkedin.CLOSED.search(text), text
+    assert not linkedin.CLOSED.search("Evaluando solicitudes de forma activa")
