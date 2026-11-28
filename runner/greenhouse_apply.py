@@ -166,6 +166,7 @@ def apply(page, offer_url: str, cv_pdf: Path, answerer: Answerer, *, submit: boo
             missing.append(f.label)
     if missing:
         return ApplyResult("saltada", "Preguntas de la empresa sin respuesta en tu banco ni en tu perfil", unanswered=missing)
+    prepared = {f.label: answers[f.name] for f in fields if f.name in answers}
 
     page.goto(offer_url.split("#")[0], wait_until="domcontentloaded")
     time.sleep(4)
@@ -221,20 +222,21 @@ def apply(page, offer_url: str, cv_pdf: Path, answerer: Answerer, *, submit: boo
     if empty:
         return ApplyResult("saltada", "El formulario no está completo (no se envía)", unanswered=empty[:6])
     if not submit:
-        return ApplyResult("revisada", "Modo prueba: formulario lleno y no se envió")
+        return ApplyResult("revisada", "Modo prueba: formulario lleno y no se envió", answers=prepared)
 
     page.get_by_role("button", name=re.compile(r"submit application|enviar", re.I)).first.click()
     for _ in range(30):
         time.sleep(1)
         if challenge(page):
-            return ApplyResult("verificacion", "Al enviar, Greenhouse pidió una verificación (captcha): termina tú la postulación")
+            return ApplyResult("verificacion", "Al enviar, Greenhouse pidió una verificación (captcha): postúlate tú con el CV "
+                                               "adjunto y las respuestas de abajo", answers=prepared)
         text = page.inner_text("body")
         if "confirmation" in page.url or DONE.search(text):
-            return ApplyResult("enviada", "Confirmada por Greenhouse")
-        if CODE.search(text):
-            return ApplyResult("verificacion", "Greenhouse pidió un código que envió a tu correo",
-                               follow_up="Greenhouse te mandó un código de verificación al correo: abre la oferta, "
-                                         "postúlate con el CV adjunto y escribe el código.")
+            return ApplyResult("enviada", "Confirmada por Greenhouse", answers=prepared)
+        if CODE.search(text):  # su filtro antispam: el bot no lee ese código (sería eludir la detección de bots)
+            return ApplyResult("verificacion", "Greenhouse pide verificar tu correo con un código (su filtro antispam): "
+                                               "abre la oferta, llénala con el CV adjunto y las respuestas de abajo, y "
+                                               "escribe el código que te llegue", answers=prepared)
     errors = [t.strip() for t in page.locator(f"{FORM} .helper-text--error:visible, {FORM} [role=alert]:visible").all_inner_texts()
               if t.strip()]
     return ApplyResult("error", "Greenhouse no confirmó el envío" + (": " + "; ".join(errors)[:300] if errors else ": revísalo tú"))

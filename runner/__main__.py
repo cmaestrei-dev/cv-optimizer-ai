@@ -576,8 +576,9 @@ def _pending(state: State, portal: str) -> list[tuple[str, dict]]:
 EXTERNAL_MIN_SCORE = 60  # vacantes de LinkedIn sin «Solicitud sencilla» que se le pasan a la persona por Telegram
 
 
-def _hand_over(api: Api, v: dict, name: str, note: str) -> None:
-    """Lo que solo la persona puede hacer tras una postulación (p. ej. seguir en el sitio de la empresa): a Telegram."""
+def _hand_over(api: Api, v: dict, name: str, note: str, answers: dict[str, str] | None = None) -> None:
+    """Lo que solo la persona puede hacer tras una postulación (p. ej. seguir en el sitio de la empresa): a Telegram, con
+    las respuestas que el bot ya preparó (`answers`) para que solo las copie."""
     from hashlib import sha256
 
     from runner import telegram
@@ -587,8 +588,8 @@ def _hand_over(api: Api, v: dict, name: str, note: str) -> None:
     except ApiError:
         app = {}
     item = {"id": sha256(v["url"].encode()).hexdigest()[:12], "url": v["url"], "titulo": app.get("role") or f"Vacante de {name}",
-            "empresa": app.get("company") or name, "cv": v.get("cv") or "", "nota": note, "motivo": "", "respuestas": "",
-            "puntaje": v.get("puntaje")}
+            "empresa": app.get("company") or name, "cv": v.get("cv") or "", "nota": note, "motivo": "",
+            "respuestas": "\n\n".join(f"• {q}\n{a}" for q, a in (answers or {}).items()), "puntaje": v.get("puntaje")}
     sent = telegram.add_manual(item)
     print(f"    Para ti: {note}" + (" (te lo mandé por Telegram)" if sent else ""))
 
@@ -1493,7 +1494,7 @@ def _auto_apply_watched(api: Api, conf: cfg.Config, state: State, sites, *, subm
                 elif result.status == "verificacion":
                     rec["estado"] = "verificacion"
                     stopped.add(site.name)  # no insistir en ese portal en esta vuelta
-                    _hand_over(api, {**rec, "url": rec["url"]}, site.name, result.detail)
+                    _hand_over(api, {**rec, "url": rec["url"]}, site.name, result.detail, result.answers)
                 elif result.status in ("sin_sesion", "perfil"):  # vale para todo el portal: se avisa y se sigue luego
                     stopped.add(site.name)
                     from runner import telegram

@@ -245,3 +245,21 @@ def test_ashby_dry_run_and_missing_answers_never_send(chromium, cv):
     assert missing.status == "saltada" and missing.unanswered == ["What excites you about joining Acme?", "English level"]
     assert fake.posts == []
     assert ashby.application_url(ASHBY_URL) == ASHBY_URL + "/application"
+
+
+def test_greenhouse_security_code_goes_to_the_person_with_the_answers_ready(chromium, cv):
+    # Caso real (Clara, 2026-11-28): tras enviar, Greenhouse pidió un código del correo (su filtro antispam). El bot no lo
+    # lee: la vacante pasa a la persona con el CV y las respuestas que ya preparó, para copiarlas.
+    from runner import telegram
+
+    code_page = GH_PAGE.replace("document.body.innerHTML = '<h1>Thank you for applying!</h1>';",
+                                "document.body.innerHTML = '<p>Enter the 8-character security code sent to your email</p><input id=code>';")
+    fake = FakeGreenhouse(code_page)
+    page = open_page(chromium, "job-boards.greenhouse.io", fake.handle)
+    result = gh.apply(page, GH_URL, cv, gh_answerer, submit=True, contact=CONTACT, overrides={}, cover=lambda: COVER,
+                      fetcher=lambda board, job: GH_API)
+    assert result.status == "verificacion" and "código" in result.detail
+    assert result.answers["Why do you want to join Acme?"] == COVER and result.answers["English Level"] == "Basic"
+    message = telegram.manual_message({"titulo": "SDET", "empresa": "Acme", "url": GH_URL, "nota": result.detail,
+                                       "respuestas": "\n\n".join(f"• {q}\n{a}" for q, a in result.answers.items())})
+    assert "Respuestas listas para copiar" in message and COVER in message

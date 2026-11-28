@@ -98,6 +98,7 @@ class ApplyResult:
     unanswered: list[str] = field(default_factory=list)
     screenshot: str = ""
     follow_up: str = ""  # algo que solo la persona puede hacer después (p. ej. seguir en el sitio de la empresa)
+    answers: dict[str, str] = field(default_factory=dict)  # pregunta → lo que respondió el bot (para copiarlo si termina ella)
 
 
 Answerer = Callable[[list[Question]], dict[str, str]]
