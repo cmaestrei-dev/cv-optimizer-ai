@@ -5,11 +5,13 @@ disponibilidad, documentos) se marca para que lo complete ella. Cada respuesta s
 """
 
 import math
+import re
 
 from pydantic import BaseModel, Field
 
 from core.engine.matching import profile_catalog
 from core.engine.verification import unsupported
+from core.engine.writing import style_problems, tidy
 from core.llm.client import LLMClient
 from core.llm.structured import generate_structured
 from core.profile.snapshot import ProfileSnapshot
@@ -47,13 +49,46 @@ PREGUNTAS:
 {questions}
 
 Reglas:
-1. Responde en primera persona, breve y lista para pegar en el formulario.
+1. Responde en el idioma de cada pregunta (si está en inglés, en inglés), en primera persona, breve y lista para \
+pegar en el formulario.
 2. Para "¿cuántos años/meses de experiencia en X?": suma solo los empleos donde el perfil muestra X, \
 usando las duraciones dadas. Si no hay evidencia de X, needs_you=true.
 3. Si la pregunta depende de algo que no está en el perfil (aspiración salarial, disponibilidad, \
 licencia, vehículo, documentos, preferencias), deja answer vacío, needs_you=true y explica en note qué responder.
 4. PROHIBIDO inventar datos. Nunca afirmes una habilidad o experiencia que el perfil no muestre.
-5. Una respuesta por pregunta, en el mismo orden."""
+5. Una respuesta por pregunta, en el mismo orden.
+6. Preguntas abiertas de motivación o para contar algo («¿Por qué quieres trabajar aquí?», «What excites you…», \
+«Tell us about…»): 2 a 4 oraciones naturales, como las contaría la persona: un hecho concreto del perfil (con su \
+cifra si la tiene) conectado con lo que pide la vacante. De la empresa, solo lo que dice la VACANTE.
+7. Que no suene a IA: nada de «apasionado», «me apasiona», «de alta calidad», «con éxito», «robusto», «sinergia», \
+«impulsar», «aportar valor», «de manera eficiente», ni rayas largas (—), ni frases que cierran con un gerundio."""
+
+_STYLE_REPAIR = """Reescribe estas respuestas de un formulario de postulación para que suenen escritas por la persona, \
+con los MISMOS hechos (nada nuevo) y en el mismo idioma de su pregunta. Sin muletillas de IA, sin rayas largas y sin \
+cerrar frases con un gerundio. Devuelve una respuesta por pregunta, en el mismo orden.
+
+{items}"""
+
+_ACRONYMS = {"IA": "AI", "TI": "IT", "BD": "DB", "RRHH": "HR", "PLN": "NLP", "AA": "ML"}
+_ENGLISH = re.compile(r"\b(you|your|what|why|how|tell|describe|are|have|the|and)\b", re.I)
+
+
+def _language(question: str) -> str:
+    """«en» si la pregunta está en inglés (sin tildes ni «¿» y con palabras comunes del inglés); si no, «es»."""
+    return "en" if _ENGLISH.search(question) and not re.search(r"[áéíóúñ¿¡]", question.lower()) else "es"
+
+
+def _vacancy_text(vacancy: VacancyAnalysis | None) -> str:
+    if not vacancy:
+        return ""
+    lines = [f"VACANTE: {vacancy.role} — {vacancy.company}"]
+    if vacancy.summary:
+        lines.append(f"Propósito: {vacancy.summary}")
+    if vacancy.responsibilities:
+        lines.append("Funciones: " + "; ".join(vacancy.responsibilities[:6]))
+    if vacancy.requirements:
+        lines.append("Pide: " + "; ".join(r.text for r in vacancy.requirements[:8]))
+    return "\n".join(lines) + "\n\n"
 
 
 def _durations(profile: ProfileSnapshot) -> tuple[str, set[str]]:
@@ -79,7 +114,7 @@ def answer_screening(
     durations, duration_numbers = _durations(profile)
     total_years = round(profile.total_experience_months() / 12, 1)
     prompt = _PROMPT.format(
-        vacancy=f"VACANTE: {vacancy.role} — {vacancy.company}\n\n" if vacancy else "",
+        vacancy=_vacancy_text(vacancy),
         catalog=catalog or "(vacío)", durations=durations, total_years=f"{total_years:g}",
         questions="\n".join(f"{i}. {q}" for i, q in enumerate(questions, start=1)),
     )
@@ -88,16 +123,37 @@ def answer_screening(
     max_years = math.ceil(total_years)
     allowed = duration_numbers | {str(n) for n in range(0, max(max_years, 0) + 1)}
     allowed |= {str(n) for n in range(0, profile.total_experience_months() + 1)}
-    source = f"{catalog} {durations} {vacancy.role if vacancy else ''} {vacancy.company if vacancy else ''}"
+    source = f"{catalog} {durations} {_vacancy_text(vacancy)}"
 
+    def check(question: str, answer: str) -> list[str]:
+        # En inglés solo se comprueban cifras y siglas (como al traducir un CV): las mayúsculas no dicen nada. Una sigla
+        # española respalda su traducción («IA» del perfil → «AI»).
+        if _language(question) == "es":
+            return unsupported(answer, source, extra_numbers=allowed)
+        english = source + " " + " ".join(en for es, en in _ACRONYMS.items() if re.search(rf"\b{es}\b", source))
+        return unsupported(answer, english, extra_numbers=allowed, strict=False)
+
+    items = [(answers[i] if i < len(answers) else ScreeningAnswer(question=q, needs_you=True, note="Sin respuesta; complétala tú"))
+             .model_copy(update={"question": q}) for i, q in enumerate(questions)]
+    # Lo que suena a IA (las mismas reglas que las viñetas del CV) se reescribe una vez; lo que queda se limpia sin IA.
+    styled = {i: style_problems(it.answer, "", _language(it.question)) for i, it in enumerate(items) if it.answer.strip()}
+    styled = {i: p for i, p in styled.items() if p}
+    if styled:
+        listing = "\n".join(f"{n}. Pregunta: {items[i].question} | Respuesta: {items[i].answer} | Problemas: {'; '.join(p)}"
+                            for n, (i, p) in enumerate(styled.items(), start=1))
+        try:
+            fixed = generate_structured(llm, _STYLE_REPAIR.format(items=listing), ScreeningAnswers, cache=False).answers
+        except Exception:  # noqa: BLE001 — sin la reescritura se sigue con la limpieza sin IA
+            fixed = []
+        for (i, _), new in zip(styled.items(), fixed, strict=False):
+            text = new.answer.strip()
+            if text and not check(items[i].question, text) and not style_problems(text, "", _language(items[i].question)):
+                items[i] = items[i].model_copy(update={"answer": text})
     results = []
-    for i, question in enumerate(questions):
-        item = answers[i] if i < len(answers) else ScreeningAnswer(question=question, needs_you=True,
-                                                                     note="Sin respuesta; complétala tú")
-        item = item.model_copy(update={"question": question})
+    for item in items:
         if item.answer.strip():
-            problems = unsupported(item.answer, source, extra_numbers=allowed)
-            if problems:
+            item = item.model_copy(update={"answer": tidy(item.answer, "", _language(item.question))})
+            if problems := check(item.question, item.answer):
                 item = item.model_copy(update={
                     "needs_you": True,
                     "note": f"Revísala: incluye datos que no están en tu perfil ({'; '.join(problems)})",

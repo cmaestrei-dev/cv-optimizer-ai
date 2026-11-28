@@ -117,7 +117,7 @@ muletillas de IA («impulsando», «de manera eficiente», «aportando valor»�
 # escritas por una persona). Se comparan sin tildes ni mayúsculas, desde el inicio de una palabra; en una viñeta solo
 # cuentan si no estaban en el texto del usuario. «experto» exagera para un perfil junior (pasó el 2026-11-22).
 _FILLER = (
-    "apasionad", "proactiv", "orientado a resultados", "orientada a resultados", "altamente motivad",
+    "apasiona", "proactiv", "orientado a resultados", "orientada a resultados", "altamente motivad",
     "solidos conocimientos", "amplia experiencia", "experto", "experta", "domino", "sinergia", "impulsando", "impulsar",
     "impulse", "potenciando", "potenciar", "potencie", "aportando valor", "aportar valor", "valor agregado",
     "de manera eficiente", "de forma eficiente", "de manera efectiva", "de forma efectiva", "eficaz y eficiente",

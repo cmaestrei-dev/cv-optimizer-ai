@@ -245,3 +245,43 @@ def test_every_trim_can_be_undone_and_redone():
         trim.redo()
         assert doc.to_dict() == after, trim.message  # deshacer y rehacer deja todo igual
     assert before != doc.to_dict()
+
+
+def test_screening_answers_follow_the_question_language_and_sound_human():
+    # Caso real (Clara y Addi, 2026-11-28): respuestas en español a preguntas en inglés, con «me apasiona», «de alta
+    # calidad», «con éxito». Ahora: el idioma de la pregunta, sin muletillas (una reescritura y luego limpieza sin IA).
+    from unittest.mock import MagicMock
+
+    from core.engine.screening import _language, answer_screening
+
+    assert _language("What excites you about the opportunity to join Addi?") == "en"
+    assert _language("¿Por qué quieres trabajar con nosotros?") == "es"
+    llm = MagicMock()
+    llm.label = "fake:model"
+    llm.complete.side_effect = [
+        json.dumps({"answers": [{"question": "q", "answer": "Me apasiona la facturación y la hago de manera eficiente"},
+                                {"question": "q", "answer": "Llevo la facturación de 180 facturas al mes, mejorando tiempos"}]}),
+        json.dumps({"answers": [{"question": "q", "answer": "Llevo la facturación del concesionario cada mes"}]}),
+    ]
+    answers = answer_screening(llm, ["¿Por qué quieres este cargo?", "¿Qué haces hoy?"], _profile())
+    assert answers[0].answer == "Llevo la facturación del concesionario cada mes"  # reescrita
+    assert answers[1].answer == "Llevo la facturación de 180 facturas al mes"  # el gerundio se quitó sin IA
+    assert "Me apasiona" in llm.complete.call_args_list[1][0][0] and not answers[0].needs_you
+
+
+def test_an_english_answer_may_translate_a_spanish_acronym():
+    from unittest.mock import MagicMock
+
+    from core.engine.screening import answer_screening
+    from core.profile.snapshot import ProfileSnapshot
+
+    base = _profile()
+    profile = ProfileSnapshot("x", experiences=(X(1, "Desarrollador", "Acme", "2025 - 2026", parse_period("2025 - 2026"), "", "",
+                                                  (A(11, "Uso herramientas de IA para escribir pruebas"),)),),
+                              skills=base.skills)
+    llm = MagicMock()
+    llm.label = "fake:model"
+    llm.complete.return_value = json.dumps({"answers": [{"question": "q", "answer": "I use AI tools to write tests"},
+                                                        {"question": "q", "answer": "I used SAP every day"}]})
+    ok, invented = answer_screening(llm, ["Tell us about your work with AI", "Have you used SAP?"], profile)
+    assert not ok.needs_you and invented.needs_you  # «AI» es «IA»; SAP no está en el perfil
