@@ -133,3 +133,8 @@ def test_login_is_seen_as_workday_shows_it(chromium):
     page.set_content('<header><button data-automation-id="utilityButtonSignIn">Conectar</button></header>')
     assert not wd.logged_in(page)
     page.close()
+    # Tercer lote real: ya en «/userHome» la cabecera aún mostraba «Conectar». Esa página solo se abre tras entrar.
+    from types import SimpleNamespace
+
+    home = SimpleNamespace(url="https://unisys.wd5.myworkdayjobs.com/es/External/userHome", locator=lambda sel: SimpleNamespace(count=lambda: 0))
+    assert wd.logged_in(home)

@@ -84,14 +84,14 @@ def split_legal_name(full: str) -> tuple[str, str, str]:
 
 
 def logged_in(page) -> bool:
-    """Con sesión: el botón de la cuenta (en Unisys es el id `accountSettingsButton`, no un `data-automation-id`; el
-    primer lote real no lo veía, 2026-11-28), o al menos sin «Conectar» y fuera de la página de inicio de sesión."""
+    """Con sesión: la página del candidato o el botón de la cuenta (en Unisys es el id `accountSettingsButton`, no un
+    `data-automation-id`; el primer lote real no lo veía, 2026-11-28)."""
     if "/login" in page.url:
         return False
-    if page.locator("#accountSettingsButton, [data-automation-id=accountSettingsButton], "
-                    "[data-automation-id=utilityButtonAccountSettings]").count():
-        return True
-    return "/userHome" in page.url and not page.locator("[data-automation-id=utilityButtonSignIn]").count()
+    # «/userHome» (la página del candidato) solo se abre tras entrar; la cabecera tarda en cambiar «Conectar» por la
+    # cuenta (el tercer lote real se rindió ya dentro, con «Conectar» aún visible).
+    return "/userHome" in page.url or bool(page.locator(
+        "#accountSettingsButton, [data-automation-id=accountSettingsButton], [data-automation-id=utilityButtonAccountSettings]").count())
 
 
 def wait_login(page, url: str, *, minutes: int = 15, poll: float = 3) -> bool:
