@@ -1714,10 +1714,12 @@ def cmd_lote(args) -> int:
                 print(f"\n· {rec.get('cargo', '')}  (compatibilidad {rec.get('puntaje')})")
                 answerer = _answerer(api, conf, rec["app"], units=True)
                 if workday:
+                    req = _key.split(":")[-1]
+                    shot = cfg.DATA_DIR / "capturas" / f"workday_{site.name.lower()}_{req}.png"
                     try:
                         result = wd.apply(page, rec["url"], Path(rec["cv"]), answerer, submit=submit, profile=profile,
                                           person=person, overrides={**conf.answers, **_offer_answers(site.answers, rec)},
-                                          source=WORKDAY_SOURCE)
+                                          source=WORKDAY_SOURCE, shot=None if submit else shot)
                     except Exception as e:  # noqa: BLE001 — una oferta rara no tumba el lote
                         from runner.linkedin import ApplyResult
 
@@ -1730,6 +1732,8 @@ def cmd_lote(args) -> int:
                 print(f"  → {result.status}{': ' + result.detail if result.detail else ''}")
                 if result.unanswered:
                     print("    Sin respuesta:", "; ".join(result.unanswered[:4]))
+                if workday and result.status == "revisada":
+                    print(f"    Captura de la revisión (lo que se habría enviado): {shot}")
                 results.append((rec.get("cargo", ""), result.status))
                 if result.status == "enviada":
                     try:
