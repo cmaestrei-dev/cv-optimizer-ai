@@ -102,6 +102,15 @@ def posting_text(card: Card) -> str:
     return parse_posting(fetch(posting_url(card.job_id)))
 
 
+def offer(job_id: str) -> tuple[Card, str]:
+    """La oferta pública de LinkedIn por su id: la tarjeta (cargo, empresa, lugar) y el texto. Para las enlazadas en
+    publicaciones, que la app no puede traer (LinkedIn le responde 429, vuelta del 2026-11-29)."""
+    page = fetch(posting_url(job_id))
+    card = Card(job_id, _first(r'topcard__title[^>]*>(.*?)</', page), _first(r'topcard__org-name-link[^>]*>(.*?)</', page),
+                _first(r'topcard__flavor--bullet[^>]*>(.*?)</', page), None)
+    return card, parse_posting(page)
+
+
 def fetch(url: str, *, timeout: float = 20) -> str:
     request = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "es-CO,es;q=0.9,en;q=0.6"})
     try:
