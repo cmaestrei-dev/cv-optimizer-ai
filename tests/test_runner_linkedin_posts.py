@@ -382,3 +382,59 @@ def test_the_round_also_hunts_posts_by_searching(conf, monkeypatch):
     saved = State(cfg.DATA_DIR / "estado.json").data["publicaciones"]
     assert saved["11"]["estado"] == "busca_empleo" and saved["22"]["estado"] == "manual" and "33" not in saved
     assert len(api.added) == 1 and sent[0]["nota"].startswith("La encontró el bot buscando «estamos contratando desarrollador»")
+
+
+def test_search_never_waits_on_a_response_that_does_not_end(chromium, monkeypatch):
+    # Vuelta del 2026-11-29: la cuarta búsqueda de publicaciones se colgó una hora leyendo una conexión de LinkedIn que no
+    # termina (otra distinta de `server-stream-request`). Solo se leen las peticiones terminadas.
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    stop = threading.Event()
+    page_html = (b"<html><body><script>fetch('/flagship-web/rsc-action/actions/component', {method: 'POST'});"
+                 b"fetch('/flagship-web/rsc-action/actions/realtime');</script></body></html>")
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _send(self, body, *, endless=False):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            if endless:  # cabeceras y un trozo, y luego nada: como la conexión en tiempo real
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                chunk = b'{"k":"urn:li:activity:7588888888888888888"}'
+                self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
+                self.wfile.flush()
+                stop.wait(120)
+                return
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.path.startswith("/search/"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(page_html)))
+                self.end_headers()
+                self.wfile.write(page_html)
+            else:
+                self._send(b"", endless=True)
+
+        def do_POST(self):
+            self._send(b'0:{"k":"reactionState-urn:li:activity:7531529635902148608"}')
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(lp, "SEARCH_URL", f"http://127.0.0.1:{server.server_port}/search/?keywords={{}}&datePosted={{}}")
+
+    page = chromium.new_page()
+    try:
+        ids = lp.search(page, "vacante", scrolls=0)  # con el código anterior se queda aquí para siempre
+    finally:
+        page.close()
+        stop.set()
+        server.shutdown()
+    assert ids == ["7531529635902148608"]  # la terminada; la que no termina ni se lee ni detiene la búsqueda

@@ -206,15 +206,16 @@ def search(page, keywords: str, *, period: str = "dia", scrolls: int = 2) -> lis
     página: viene en la respuesta del servidor (`urn:li:activity:…`), la del documento y las que cargan al bajar."""
     loaded: list = []
 
-    def keep(response) -> None:
-        url = response.url
-        # Nunca `server-stream-request`: es la conexión en tiempo real de LinkedIn, que no termina, y leerla colgaba
-        # la búsqueda (2026-11-26).
+    def keep(request) -> None:
+        url = request.url
+        # Solo peticiones TERMINADAS: leer una respuesta que no termina (la conexión en tiempo real de LinkedIn) no tiene
+        # límite de tiempo. Colgó la búsqueda el 2026-11-26 (`server-stream-request`) y otra vez una hora en la vuelta del
+        # 2026-11-29 con otra de esas conexiones.
         if url.startswith("https://www.linkedin.com/search/results/content/") or (
                 "/flagship-web/rsc-action/" in url and "stream" not in url):
-            loaded.append(response)
+            loaded.append(request)
 
-    page.on("response", keep)
+    page.on("requestfinished", keep)
     try:
         page.goto(SEARCH_URL.format(quote(keywords), PERIODS.get(period, "past-24h")), wait_until="domcontentloaded")
         if challenged(page):
@@ -224,11 +225,12 @@ def search(page, keywords: str, *, period: str = "dia", scrolls: int = 2) -> lis
             page.mouse.wheel(0, 2500)
             page.wait_for_timeout(2500)
     finally:
-        page.remove_listener("response", keep)
+        page.remove_listener("requestfinished", keep)
     found: dict[str, None] = {}
-    for response in loaded:
+    for request in loaded:
         try:
-            body = response.text()
+            response = request.response()
+            body = response.text() if response else ""
         except Exception:  # noqa: BLE001 — una respuesta que ya no se puede leer no detiene la búsqueda
             continue
         for match in _IN_RESULTS.finditer(body):
@@ -241,11 +243,11 @@ def read_post(page, activity: str, *, wait_ms: int = 15_000) -> Post:
     la página ya cargó (ninguna petición aparte)."""
     loaded: dict[str, object] = {}
 
-    def keep(response) -> None:
-        if _on((urlparse(response.url).hostname or "").lower(), "media.licdn.com") and "/dms/image/" in response.url:
-            loaded[response.url] = response
+    def keep(request) -> None:  # terminadas: leer una que no termina no tiene límite de tiempo
+        if _on((urlparse(request.url).hostname or "").lower(), "media.licdn.com") and "/dms/image/" in request.url:
+            loaded[request.url] = request
 
-    page.on("response", keep)
+    page.on("requestfinished", keep)
     try:
         page.goto(POST_URL.format(activity), wait_until="domcontentloaded")
         if challenged(page):
@@ -262,7 +264,7 @@ def read_post(page, activity: str, *, wait_ms: int = 15_000) -> Post:
         page.wait_for_timeout(1200)  # el afiche carga después del texto
         raw = page.evaluate(_POST_JS, False) or {}
     finally:
-        page.remove_listener("response", keep)
+        page.remove_listener("requestfinished", keep)
     links: dict[str, str] = {}
     for link in raw.get("links", []):
         if (target := link_target(link["href"])) and target not in links:
@@ -274,11 +276,14 @@ def read_post(page, activity: str, *, wait_ms: int = 15_000) -> Post:
     return post
 
 
-def _image(response) -> tuple[bytes, str] | None:
+def _image(request) -> tuple[bytes, str] | None:
     """La imagen tal como la sirvió LinkedIn, si es de un tipo y tamaño que acepta la app."""
-    if response is None:
+    if request is None:
         return None
     try:
+        response = request.response()
+        if response is None:
+            return None
         mime = (response.headers.get("content-type") or "").split(";")[0].strip().lower()
         body = response.body() if response.ok else b""
     except Exception:  # noqa: BLE001 — una imagen que no se pudo leer no detiene la publicación
