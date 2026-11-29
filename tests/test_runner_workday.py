@@ -121,3 +121,15 @@ def test_a_saved_draft_is_redone_from_my_information(chromium, tmp_path):
     assert result.status == "enviada", result
     (sent,) = fake.posts
     assert len(sent["work"]) == 2 and 14 not in sent["edu"] and sent["source"] == "Acme Careers Site"
+
+
+def test_login_is_seen_as_workday_shows_it(chromium):
+    # Primer lote real (2026-11-28): el dueño entró y el bot esperó 15 minutos; buscaba el botón de la cuenta por un
+    # atributo que Workday no usa (es el id `accountSettingsButton`).
+    page = chromium.new_page()
+    page.route("**/*", lambda route, request: route.abort())
+    page.set_content('<header><button id="accountSettingsButton">camilo@example.com</button></header>')
+    assert wd.logged_in(page)
+    page.set_content('<header><button data-automation-id="utilityButtonSignIn">Conectar</button></header>')
+    assert not wd.logged_in(page)
+    page.close()
