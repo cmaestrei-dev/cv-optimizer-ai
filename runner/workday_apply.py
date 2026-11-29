@@ -34,6 +34,8 @@ DONE = re.compile(r"(application|solicitud) (was |has been |ha sido )?(submitted
                   r"felicitaciones|gracias por (postularte|tu solicitud|enviar)|thank you for applying", re.I)
 # Lo que muestra Workday en lugar de la oferta cuando ya no existe (solo se mira si no hay oferta en la página).
 GONE = re.compile(r"no existe|doesn.t exist|does not exist|no longer|ya no (est[aá]|se encuentra) disponible|not available", re.I)
+# «Solicitar», o «Continuar con solicitud» si hay un borrador (el ensayo del estudio dejó uno en Unisys).
+START = "[data-automation-id=adventureButton], [data-automation-id=continueButton]"
 ALREADY = re.compile(r"already applied|ya (te has postulado|has enviado|se ha postulado|ha solicitado)|you've applied", re.I)
 DECLINE = ("not wish", "decline", "prefer not", "prefiero no", "no deseo", "no quiero", "don't wish", "do not wish")
 _YEAR_DEGREES = (  # del título del perfil a las opciones de Workday (en el orden en que se prueban)
@@ -436,7 +438,7 @@ def _offer_state(page, timeout: float = 40, grace: float = 5) -> str:
         body = page.inner_text("body")
         if ALREADY.search(body):
             return "postulada"
-        if page.locator("[data-automation-id=adventureButton]").count():
+        if page.locator(START).count():
             return "abierta"
         if page.locator("[data-automation-id=jobPostingPage]").count():
             posting_since = posting_since or time.monotonic()
@@ -461,7 +463,7 @@ def apply(page, offer_url: str, cv_pdf: Path, answerer: Answerer, *, submit: boo
         return ApplyResult("ya_postulada")
     if offer == "cerrada":
         return ApplyResult("saltada", "La oferta ya no recibe postulaciones (cerrada)")
-    page.locator("[data-automation-id=adventureButton]").first.click()
+    page.locator(START).first.click()
     time.sleep(4)
     for option in ("useMyLastApplication", "autofillWithResume", "applyManually"):
         choice = page.locator(f"[data-automation-id={option}]")

@@ -169,13 +169,17 @@ async function next() {
   state.step += 1; render(); restore();
 }
 if (location.pathname.includes('/job/')) {
-  main.innerHTML = '<div data-automation-id="jobPostingPage"><h1>Agente de soporte</h1><button data-automation-id="adventureButton">Solicitar</button><div id="opts"></div></div>';
-  document.querySelector('[data-automation-id=adventureButton]').onclick = () => {
-    document.getElementById('opts').innerHTML = '<button data-automation-id="autofillWithResume">Autocompletar</button><button data-automation-id="applyManually">Manual</button>';
-    document.querySelector('[data-automation-id=autofillWithResume]').onclick = () => {
-      if (params.get('borrador') === '1') { state.step = 4; state.edu = [{n: 14, school: 'Ingeniería de Sistemas'}]; } else state.step = 0;
-      render(); };
-  };
+  if (params.get('borrador') === '1') {  // con un borrador, Workday ofrece seguirlo y reanuda en el paso guardado
+    main.innerHTML = '<div data-automation-id="jobPostingPage"><h1>Agente de soporte</h1><button data-automation-id="continueButton">Continuar con solicitud</button></div>';
+    document.querySelector('[data-automation-id=continueButton]').onclick = () => {
+      state.step = 4; state.edu = [{n: 14, school: 'Ingeniería de Sistemas'}]; render(); };
+  } else {
+    main.innerHTML = '<div data-automation-id="jobPostingPage"><h1>Agente de soporte</h1><button data-automation-id="adventureButton">Solicitar</button><div id="opts"></div></div>';
+    document.querySelector('[data-automation-id=adventureButton]').onclick = () => {
+      document.getElementById('opts').innerHTML = '<button data-automation-id="autofillWithResume">Autocompletar</button><button data-automation-id="applyManually">Manual</button>';
+      document.querySelector('[data-automation-id=autofillWithResume]').onclick = () => { state.step = 0; render(); };
+    };
+  }
 }
 </script>
 </body></html>

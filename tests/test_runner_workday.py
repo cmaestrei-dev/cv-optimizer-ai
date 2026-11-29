@@ -115,8 +115,9 @@ def test_names_and_login_page():
 
 
 def test_a_saved_draft_is_redone_from_my_information(chromium, tmp_path):
-    # El ensayo del 2026-11-28 dejó un borrador en Unisys: Workday reanuda en un paso avanzado, con datos viejos. El bot
-    # vuelve hasta «Mi información» y rehace todo antes de enviar.
+    # El ensayo del 2026-11-28 dejó un borrador en Unisys: la oferta muestra «Continuar con solicitud» (no «Solicitar»;
+    # el quinto y sexto lote la dieron por cerrada) y Workday reanuda en un paso avanzado, con datos viejos. El bot vuelve
+    # hasta «Mi información» y rehace todo antes de enviar.
     result, fake = run(chromium, tmp_path, offer=OFFER + "&borrador=1")
     assert result.status == "enviada", result
     (sent,) = fake.posts
