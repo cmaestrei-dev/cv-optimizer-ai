@@ -128,9 +128,13 @@ def test_new_portals_in_the_config(tmp_path):
     meli, accenture = watch.load_sites(path)
     assert (meli.portal, meli.domain, meli.country, meli.terms) == ("eightfold", "mercadolibre.com", "Colombia", [])
     assert accenture.portal == "workday" and accenture.base.endswith("/AccentureCareers")
+    # Workday postula en lote (2026-11-28): con «postular» toma su página de inicio de sesión
+    path.write_text('[[vigilar]]\nnombre = "Unisys"\nportal = "workday"\nsitio = "https://unisys.wd5.myworkdayjobs.com/External"\n'
+                    'pais = "Colombia"\npostular = true\n', encoding="utf-8")
+    (unisys,) = watch.load_sites(path)
+    assert unisys.apply and unisys.login_url == "https://unisys.wd5.myworkdayjobs.com/es/External/login"
     for bad in ('portal = "workday"\nsitio = "https://x.wd1.myworkdayjobs.com/Careers"\n',  # sin país
                 'portal = "eightfold"\nsitio = "https://x.eightfold.ai"\npais = "Colombia"\n',  # sin dominio
-                'portal = "workday"\nsitio = "https://x.wd1.myworkdayjobs.com/C"\npais = "Colombia"\npostular = true\n',
                 'portal = "greenhouse"\nsitio = "https://x"\npais = "Colombia"\n'):
         path.write_text('[[vigilar]]\nnombre = "X"\n' + bad, encoding="utf-8")
         with pytest.raises(cfg.ConfigError):

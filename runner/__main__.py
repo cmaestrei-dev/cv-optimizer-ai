@@ -1624,9 +1624,27 @@ def _batch_pending(state: State, site) -> list[tuple[str, dict]]:
     return out
 
 
+WORKDAY_SOURCE = ["careers", "career", "sitio web", "website", "pagina web", "company site", "linkedin", "job site", "portal"]
+
+
+def _workday_person(conf: cfg.Config, profile: dict):
+    """Nombre legal partido, dirección (del banco, sin la ciudad), teléfono, enlaces y nivel de inglés para Workday."""
+    from runner import answers
+    from runner import workday_apply as wd
+
+    contact = profile.get("contact") or {}
+    first, last, second = wd.split_legal_name(conf.legal_name or contact.get("full_name", ""))
+    city = (contact.get("city") or "").split(",")[0].strip()
+    address = answers.bank_answer("tu direccion", conf.answers) or ""
+    address = address.split(f", {city}")[0] if city and f", {city}" in address else address
+    return wd.Person(first, last, second, address, city, contact.get("phone", ""), contact.get("linkedin_url", ""),
+                     contact.get("github_url", ""), answers.bank_answer("nivel de ingles", conf.answers) or "")
+
+
 def cmd_lote(args) -> int:
-    """Postula a las ofertas preparadas de un portal de empresa (SuccessFactors) con la sesión que abre la persona:
-    ella entra en la ventana del bot (contraseña y captcha) y el bot postula enseguida a todas, cada una con su CV."""
+    """Postula a las ofertas preparadas de un portal de empresa (SuccessFactors, Workday) con la sesión que abre la
+    persona: ella entra en la ventana del bot (contraseña y captcha) y el bot postula enseguida a todas, cada una con
+    su CV."""
     from playwright.sync_api import sync_playwright
 
     from runner import browser, telegram, watch
@@ -1644,7 +1662,8 @@ def cmd_lote(args) -> int:
         sent = _auto_apply_watched(api, conf, state, [site], submit=submit, limit=args.max or 50)
         print(f"\n{site.name}: {sent} enviada(s).")
         return 0
-    if submit and not site.signature:
+    workday = site.portal == "workday"
+    if submit and not site.signature and not workday:
         print(f"Falta «firma» en el [[vigilar]] de {site.name}: el nombre completo con el que aceptas la declaración.")
         return 2
     state = State(cfg.DATA_DIR / "estado.json")
@@ -1680,14 +1699,34 @@ def cmd_lote(args) -> int:
         page.set_default_timeout(60_000)
         try:
             print(f"\nEntra a {site.name} en la ventana del bot (correo, contraseña y captcha). No la cierres: sigo solo.")
-            if not sf.wait_login(page, site.login_url):
+            if workday:
+                from runner import workday_apply as wd
+
+                if not wd.wait_login(page, site.login_url):
+                    print("No entraste en 15 minutos: no se postuló nada.")
+                    return 1
+                profile = api.get("/profile") or {}
+                person = _workday_person(conf, profile)
+            elif not sf.wait_login(page, site.login_url):
                 print("No entraste en 15 minutos: no se postuló nada.")
                 return 1
             for _key, rec in pending:
                 print(f"\n· {rec.get('cargo', '')}  (compatibilidad {rec.get('puntaje')})")
                 answerer = _answerer(api, conf, rec["app"], units=True)
-                result = sf.apply(page, rec["url"], Path(rec["cv"]), answerer, submit=submit, full_name=site.signature,
-                                  overrides=_offer_answers(site.answers, rec), login_url=site.login_url)
+                if workday:
+                    try:
+                        result = wd.apply(page, rec["url"], Path(rec["cv"]), answerer, submit=submit, profile=profile,
+                                          person=person, overrides={**conf.answers, **_offer_answers(site.answers, rec)},
+                                          source=WORKDAY_SOURCE)
+                    except Exception as e:  # noqa: BLE001 — una oferta rara no tumba el lote
+                        from runner.linkedin import ApplyResult
+
+                        result = ApplyResult("error", f"Falló al llenar el formulario: {str(e)[:150]}")
+                    if result.follow_up:  # p. ej. un formulario solo para humanos: la persona la envía
+                        _hand_over(api, rec, site.name, result.follow_up, result.answers)
+                else:
+                    result = sf.apply(page, rec["url"], Path(rec["cv"]), answerer, submit=submit, full_name=site.signature,
+                                      overrides=_offer_answers(site.answers, rec), login_url=site.login_url)
                 print(f"  → {result.status}{': ' + result.detail if result.detail else ''}")
                 if result.unanswered:
                     print("    Sin respuesta:", "; ".join(result.unanswered[:4]))
@@ -1706,7 +1745,7 @@ def cmd_lote(args) -> int:
                     print("La sesión venció: corre el lote otra vez y entra.")
                     break
             # Subir el CV en el formulario también lo cambia en el perfil (aunque no se envíe): se deja el general.
-            if general and any(s in ("enviada", "revisada") for _, s in results):
+            if not workday and general and any(s in ("enviada", "revisada") for _, s in results):
                 shot = cfg.DATA_DIR / "capturas" / f"{site.name.lower()}_perfil.png"
                 problem = sf.restore_cv(page, site.login_url, Path(general), shot=shot)
                 print("CV general de vuelta en tu perfil." if not problem else
