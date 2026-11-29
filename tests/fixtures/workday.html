@@ -174,7 +174,8 @@ async function next() {
     const data = {fields: f, source: state.source, phoneType: state.phoneType, work: state.work, edu: state.edu.map(x => x.n),
                   lang: state.lang, q: state.q, gender: state.gender, resume: state.resume, dates: state.dates};
     await fetch('/submit', {method: 'POST', body: JSON.stringify(data)});
-    main.innerHTML = '<h2>Application Submitted</h2><p>Your application was submitted.</p>';
+    main.innerHTML = params.get('silencio') === '1' ? '<p>Cargando…</p>'  // sin un aviso conocido, como en Unisys
+      : '<h2>Application Submitted</h2><p>Your application was submitted.</p>';
     return;
   }
   if (state.step === 1) state.edu = [{n: 14, school: 'Ingeniería de Sistemas'}];  // lo que deja el autocompletado
