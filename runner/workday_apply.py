@@ -46,7 +46,10 @@ _YEAR_DEGREES = (  # del título del perfil a las opciones de Workday (en el ord
     (re.compile(r"^(t[eé]cnic|tecn[oó]log)|associate"), ("associate", "tecnol", "tecnico", "técnico", "technical")),
     (re.compile(r"ingenier|licenciat|profesional en|pregrado|universitari|bachelor|administrador|contador|abogad"),
      ("bachelor", "licenciatura", "pregrado", "universitari", "profesional", "grado")),
-    (re.compile(r"t[eé]cnic|tecn[oó]log"), ("associate", "tecnol", "tecnico", "técnico", "technical")),
+    # «Técnico en…» en cualquier parte del título, pero no «técnica» suelta: «Aspectos básicos de la asistencia técnica»
+    # (un curso de Google) entraba como título técnico (sexto lote real, 2026-11-29)
+    (re.compile(r"\b(t[eé]cnic[oa]|tecn[oó]log[oa]) (profesional |laboral )?en\b"),
+     ("associate", "tecnol", "tecnico", "técnico", "technical")),
     (re.compile(r"bachiller"), ("high school", "bachiller", "secundaria")),
 )
 _COURSE = re.compile(r"\b(curso|course|certificad|certificate|bootcamp|diplomado|career path)", re.I)
@@ -152,6 +155,7 @@ def _next(page, wait: float = 6) -> list[str]:
     for _ in range(int(wait * 2)):
         time.sleep(0.5)
         if _step(page) != before:
+            time.sleep(2)  # Workday carga después lo guardado del paso y pisaría lo que se llene antes
             return []
     return _errors(page) or ["Workday no pasó al paso siguiente"]
 
@@ -221,6 +225,26 @@ def _fill(page, field_id: str, value: str) -> None:
     box = page.locator(f"[id='{field_id}']")
     if box.count() and value:
         box.fill(value)
+        if box.input_value() != value:  # un bloque recién añadido puede redibujarse y perder lo escrito
+            time.sleep(1)
+            box.fill(value)
+
+
+def _delete_block(page, field_id: str) -> bool:
+    """Pulsa «Eliminar» del bloque que contiene ese campo."""
+    return bool(page.evaluate("""id => { let block = document.getElementById(id);
+        while (block && !(block.querySelectorAll && [...block.querySelectorAll('button')]
+            .some(b => /^(eliminar|delete|remove)/i.test(b.innerText.trim())))) block = block.parentElement;
+        const b = block && [...block.querySelectorAll('button')].find(b => /^(eliminar|delete|remove)/i.test(b.innerText.trim()));
+        if (b) b.click(); return !!b; }""", field_id))
+
+
+def _drop_empty(page, kind: str, key: str) -> None:
+    """Quita los bloques que quedaron vacíos (el séptimo lote real dejó una experiencia en blanco y Workday no avanzó)."""
+    for block in sorted(_blocks(page, kind)):
+        box = page.locator(f"[id='{block}--{key}']")
+        if box.count() and not box.input_value().strip() and _delete_block(page, f"{block}--{key}"):
+            time.sleep(0.8)
 
 
 def _remove_all(page, prefix: str) -> None:
@@ -252,10 +276,13 @@ def _add_block(page, kind: str, headings: tuple[str, ...]) -> str:
             const b = s && s.querySelector('[data-automation-id=add-button]'); if (b) b.click(); return !!b; }""", heading)
         if not clicked:
             continue
-        time.sleep(1.5)
-        fresh = sorted(_blocks(page, kind) - known)
-        if fresh:
-            return fresh[-1]
+        for _ in range(12):  # el bloque nuevo puede tardar en aparecer
+            time.sleep(0.5)
+            fresh = sorted(_blocks(page, kind) - known)
+            if fresh:
+                time.sleep(0.5)
+                return fresh[-1]
+        return ""
     return ""
 
 
@@ -338,6 +365,8 @@ def _my_experience(page, profile: dict, person: Person, cv_pdf: Path) -> list[st
             missing.append(f"Titulación de {edu.get('title', '')}")
         _date(page, f"{block}--firstYearAttended", None, period.start_year)
         _date(page, f"{block}--lastYearAttended", None, period.end_year or period.start_year)
+    _drop_empty(page, "workExperience", "jobTitle")
+    _drop_empty(page, "education", "schoolName")
     _languages(page, person)
     _resume(page, cv_pdf)  # LinkedIn y GitHub los trae el autocompletado del CV (verificado en Unisys)
     return missing
@@ -380,6 +409,13 @@ def _resume(page, cv_pdf: Path) -> None:
         time.sleep(4)
 
 
+def _stale(field: dict, overrides: dict[str, str]) -> bool:
+    """Una lista ya elegida (p. ej. en un borrador) que no dice lo que responde el banco: el ensayo del estudio dejó
+    «I do not wish to answer» en el género y el dueño eligió «Masculino» (2026-11-29)."""
+    answer = bank_answer(field["label"], overrides)
+    return field["tag"] == "BUTTON" and bool(answer) and pick_option(answer, [field["value"]]) is None
+
+
 def _questions(page, answerer: Answerer, overrides: dict[str, str]) -> tuple[list[str], str]:
     """Preguntas de la empresa. Devuelve las que quedaron sin respuesta y, si el formulario es solo para humanos, el
     motivo (entonces no se responde nada)."""
@@ -389,7 +425,7 @@ def _questions(page, answerer: Answerer, overrides: dict[str, str]) -> tuple[lis
     missing = []
     for f in fields:
         empty = f["tag"] != "BUTTON" and not f["value"] or f["tag"] == "BUTTON" and normalize(f["value"]).startswith(("seleccione", "select"))
-        if not empty or bot_check(f["label"]):
+        if bot_check(f["label"]) or not empty and not _stale(f, overrides):
             continue
         is_list = f["tag"] == "BUTTON"
         answer = bank_answer(f["label"], overrides)
@@ -420,11 +456,14 @@ def _disclosures(page, overrides: dict[str, str]) -> list[str]:
             if not f["value"]:
                 page.locator(f"[id='{f['id']}']").check()
             continue
-        if f["tag"] != "BUTTON" or not normalize(f["value"]).startswith(("seleccione", "select")):
+        if f["tag"] != "BUTTON" or not normalize(f["value"]).startswith(("seleccione", "select")) and not _stale(f, overrides):
             continue
         answer = bank_answer(f["label"], overrides) or ""
         if not _choose(page, f["id"], answer, prefer=DECLINE) and f["required"]:
             missing.append(f["label"])
+    for f in page.evaluate(_FIELDS):  # en un lote real la casilla se marcó y Workday la desmarcó al cargar el borrador
+        if f["type"] == "checkbox" and re.search(r"terms|t[eé]rminos|consent|acepto|agree", f["label"], re.I) and not f["value"]:
+            page.locator(f"[id='{f['id']}']").check()
     return missing
 
 
@@ -451,7 +490,7 @@ def _offer_state(page, timeout: float = 40, grace: float = 5) -> str:
 
 
 def apply(page, offer_url: str, cv_pdf: Path, answerer: Answerer, *, submit: bool, profile: dict, person: Person,
-          overrides: dict[str, str], source: list[str]) -> ApplyResult:
+          overrides: dict[str, str], source: list[str], shot: Path | None = None) -> ApplyResult:
     """Postula a una oferta de Workday con el CV de la vacante, con la sesión abierta por la persona."""
     page.goto(offer_url, wait_until="domcontentloaded")
     offer = _offer_state(page)
@@ -507,13 +546,17 @@ def apply(page, offer_url: str, cv_pdf: Path, answerer: Answerer, *, submit: boo
             missing = _disclosures(page, overrides)
         if missing:
             return ApplyResult("saltada", f"Workday: falta en «{step}»", unanswered=missing[:6])
-        if errors := _next(page):
-            return ApplyResult("saltada", f"Workday no aceptó «{step}»", unanswered=errors[:6])
+        if errors := _next(page):  # un fallo al llenar, no una pregunta sin respuesta: se reintenta en el próximo lote
+            return ApplyResult("error", f"Workday no aceptó «{step}»: {'; '.join(errors)[:200]}")
         if len(seen) >= 3 and seen[-1] == seen[-3]:
             return ApplyResult("error", f"Workday se quedó en «{step}»")
     else:
         return ApplyResult("error", "Workday no llegó a la revisión")
     if not submit:
+        if shot:  # para que la persona vea lo que se habría enviado (la revisión tarda en cargar)
+            time.sleep(8)
+            shot.parent.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(shot), full_page=True)
         return ApplyResult("revisada", "Modo prueba: todo lleno hasta la revisión y no se envió")
     page.locator(NEXT).first.click()  # «Enviar»
     for _ in range(30):

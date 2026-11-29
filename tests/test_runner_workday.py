@@ -25,6 +25,7 @@ PROFILE = {
     "education": [
         {"title": "Ingeniería de Sistemas", "institution": "Universidad de Cartagena", "period_text": "2022 – 2027"},
         {"title": "Programación Con Ruby", "institution": "Código Facilito", "period_text": "2025"},  # curso: no va
+        {"title": "Aspectos básicos de la asistencia técnica", "institution": "Google", "period_text": "2024"},  # tampoco
         {"title": "Técnico Profesional en Desarrollo de Software", "institution": "Universidad Autónoma de Bucaramanga",
          "period_text": "2021 - 2022"},
     ],
@@ -56,7 +57,7 @@ class FakeWorkday:
         return route.fulfill(status=200, content_type="text/html; charset=utf-8", body=PAGE)
 
 
-def run(chromium, tmp_path, *, submit=True, bank=None, offer=OFFER):
+def run(chromium, tmp_path, *, submit=True, bank=None, offer=OFFER, shot=None):
     fake = FakeWorkday()
     page = chromium.new_page()
     page.route("**/*", lambda route, request: route.abort())
@@ -65,7 +66,7 @@ def run(chromium, tmp_path, *, submit=True, bank=None, offer=OFFER):
     cv.write_bytes(b"%PDF-1.4 prueba")
     try:
         result = wd.apply(page, offer, cv, lambda qs: {}, submit=submit, profile=PROFILE, person=PERSON,
-                          overrides=BANK if bank is None else bank, source=["careers", "sitio web"])
+                          overrides=BANK if bank is None else bank, source=["careers", "sitio web"], shot=shot)
     finally:
         page.close()
     return result, fake
@@ -96,8 +97,9 @@ def test_fills_every_step_from_the_profile_and_sends(chromium, tmp_path):
 
 
 def test_dry_run_stops_at_review_and_missing_answers_never_send(chromium, tmp_path):
-    dry, fake = run(chromium, tmp_path, submit=False)
+    dry, fake = run(chromium, tmp_path, submit=False, shot=tmp_path / "capturas" / "revision.png")
     assert dry.status == "revisada" and fake.posts == []
+    assert (tmp_path / "capturas" / "revision.png").stat().st_size > 0  # lo que se habría enviado
     missing, fake = run(chromium, tmp_path, bank={})
     assert missing.status == "saltada" and fake.posts == []
     assert any("legally eligible" in q for q in missing.unanswered)
@@ -122,6 +124,7 @@ def test_a_saved_draft_is_redone_from_my_information(chromium, tmp_path):
     assert result.status == "enviada", result
     (sent,) = fake.posts
     assert len(sent["work"]) == 2 and 14 not in sent["edu"] and sent["source"] == "Acme Careers Site"
+    assert sent["gender"] == "Male"  # el borrador decía «I donot wish to answer»; el banco manda
 
 
 def test_login_is_seen_as_workday_shows_it(chromium):
@@ -182,3 +185,18 @@ def test_waits_for_the_offer_before_calling_it_closed(chromium):
     page.set_content("<header></header><main></main>")
     assert wd._offer_state(page, timeout=2) == ""
     page.close()
+
+
+def test_a_course_is_never_a_degree_and_bank_answers_replace_a_draft():
+    # Sexto lote real: «Aspectos básicos de la asistencia técnica» (un curso de Google) salía como título técnico.
+    degree = lambda t: any(p.search(wd.normalize(t)) for p, _ in wd._YEAR_DEGREES)  # noqa: E731
+    assert not degree("Aspectos básicos de la asistencia técnica")
+    assert degree("Técnico Profesional en Desarrollo de Software") and degree("Técnica en Enfermería")
+    assert degree("Título de tecnólogo en gestión") and degree("Ingeniería de Sistemas")
+    assert wd._degree_options("Técnica en Enfermería")[0] == "associate"
+    # Un borrador con otra respuesta en una lista que el banco sabe responder se corrige; sin respuesta del banco, se deja.
+    bank = {"gender|genero": "Masculino (Male, hombre)"}
+    field = {"tag": "BUTTON", "label": "Please select your gender", "value": "I donot wish to answer"}
+    assert wd._stale(field, bank)
+    assert not wd._stale({**field, "value": "Male"}, bank)
+    assert not wd._stale({**field, "label": "Ethnicity"}, bank)
