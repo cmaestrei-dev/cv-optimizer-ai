@@ -159,3 +159,25 @@ def test_a_live_session_skips_the_login_and_an_expired_one_waits(chromium):
         assert wd.wait_login(page, login, minutes=0) is alive
         assert ("/login" in page.url) is not alive
         page.close()
+
+
+def test_waits_for_the_offer_before_calling_it_closed(chromium):
+    # Quinto lote real (2026-11-28): con la sesión abierta, la cabecera cargó antes que la oferta y el bot buscó
+    # «Postular» a los 5 s: dio por cerrada una oferta que la API pública mostraba abierta.
+    page = chromium.new_page()
+    page.route("**/*", lambda route, request: route.abort())
+    late = ("<header><button id='accountSettingsButton'>c@example.com</button></header><main></main><script>"
+            "setTimeout(() => document.querySelector('main').innerHTML = '<div data-automation-id=\"jobPostingPage\">"
+            "<a data-automation-id=\"adventureButton\">Postular</a></div>', 7000)</script>")
+    page.set_content(late)
+    assert wd._offer_state(page) == "abierta"
+    page.set_content("<div data-automation-id='jobPostingPage'><p>Not available on weekends.</p>"
+                     "<a data-automation-id='adventureButton'>Postular</a></div>")
+    assert wd._offer_state(page) == "abierta"  # «not available» en la descripción no la cierra
+    page.set_content("<div data-automation-id='jobPostingPage'><h2>Agente</h2></div>")
+    assert wd._offer_state(page, grace=1) == "cerrada"
+    page.set_content("<main><p>La página que busca no existe.</p></main>")
+    assert wd._offer_state(page) == "cerrada"
+    page.set_content("<header></header><main></main>")
+    assert wd._offer_state(page, timeout=2) == ""
+    page.close()

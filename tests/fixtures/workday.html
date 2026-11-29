@@ -169,7 +169,7 @@ async function next() {
   state.step += 1; render(); restore();
 }
 if (location.pathname.includes('/job/')) {
-  main.innerHTML = '<h1>Agente de soporte</h1><button data-automation-id="adventureButton">Solicitar</button><div id="opts"></div>';
+  main.innerHTML = '<div data-automation-id="jobPostingPage"><h1>Agente de soporte</h1><button data-automation-id="adventureButton">Solicitar</button><div id="opts"></div></div>';
   document.querySelector('[data-automation-id=adventureButton]').onclick = () => {
     document.getElementById('opts').innerHTML = '<button data-automation-id="autofillWithResume">Autocompletar</button><button data-automation-id="applyManually">Manual</button>';
     document.querySelector('[data-automation-id=autofillWithResume]').onclick = () => {
