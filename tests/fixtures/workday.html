@@ -75,6 +75,10 @@ function render() {
       + input('address--city', 'Ciudad', false, 'Cartagena')
       + listButton('phoneNumber--phoneType', 'Tipo de dispositivo telefónico', state.phoneType, ['Landline', 'Mobile'], v => state.phoneType = v)
       + input('phoneNumber--phoneNumber', 'Número de teléfono', true, '+57 300 000 0000');
+  } else if (state.step === 2 && params.get('borrador') === '1' && state.shown !== 2 && !state.waiting) {
+    // con un borrador de muchos bloques, Workday tarda en dibujar «Mi experiencia»
+    state.waiting = true; setTimeout(() => { state.waiting = false; state.shown = 2; render(); restore(); }, 3000);
+    body = '<p>Cargando…</p>';
   } else if (state.step === 2) {
     body = '<h3>Experiencia profesional</h3><div id="work">' + state.work.map(w => workBlock(w)).join('') + '</div>'
       + '<button type="button" data-automation-id="add-button" id="add-work">Añadir</button>'
@@ -97,6 +101,7 @@ function render() {
     body = '<p>Revisa tu solicitud.</p>';
   }
   main.innerHTML = `<div data-automation-id="applyFlowPage">${progress()}<div id="body">${body}</div>${footer()}</div>`;
+  if (!state.waiting) state.shown = state.step;
   wire();
 }
 function workBlock(w) {
@@ -172,7 +177,12 @@ if (location.pathname.includes('/job/')) {
   if (params.get('borrador') === '1') {  // con un borrador, Workday ofrece seguirlo y reanuda en el paso guardado
     main.innerHTML = '<div data-automation-id="jobPostingPage"><h1>Agente de soporte</h1><button data-automation-id="continueButton">Continuar con solicitud</button></div>';
     document.querySelector('[data-automation-id=continueButton]').onclick = () => {
-      state.step = 4; state.edu = [{n: 14, school: 'Ingeniería de Sistemas'}]; state.gender = 'I donot wish to answer'; render(); };
+      state.step = 4; state.edu = [{n: 14, school: 'Ingeniería de Sistemas'}]; state.gender = 'I donot wish to answer';
+      state.work = [30, 31, 32];  // lo que guardaron ensayos anteriores
+      [30, 31, 32].forEach(w => { state.fields[`workExperience-${w}--jobTitle`] = 'Desarrollador Fullstack';
+        state.fields[`workExperience-${w}--companyName`] = 'El Arte de Nicolás'; });
+      state.fields['phoneNumber--phoneNumber'] = '300 0000000';  // Workday lo guarda con formato
+      render(); };
   } else {
     main.innerHTML = '<div data-automation-id="jobPostingPage"><h1>Agente de soporte</h1><button data-automation-id="adventureButton">Solicitar</button><div id="opts"></div></div>';
     document.querySelector('[data-automation-id=adventureButton]').onclick = () => {

@@ -125,6 +125,9 @@ def test_a_saved_draft_is_redone_from_my_information(chromium, tmp_path):
     (sent,) = fake.posts
     assert len(sent["work"]) == 2 and 14 not in sent["edu"] and sent["source"] == "Acme Careers Site"
     assert sent["gender"] == "Male"  # el borrador decía «I donot wish to answer»; el banco manda
+    # las experiencias de ensayos anteriores se borran aunque el paso tarde en dibujarse (no se suma otra copia)
+    assert not {30, 31, 32} & set(sent["work"])
+    assert sent["fields"]["phoneNumber--phoneNumber"] == "300 0000000"  # el teléfono con formato no se reescribe
 
 
 def test_login_is_seen_as_workday_shows_it(chromium):

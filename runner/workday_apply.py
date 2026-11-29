@@ -221,13 +221,19 @@ def _date(page, prefix: str, month: int | None, year: int | None) -> None:
         time.sleep(0.12)
 
 
+def _same(a: str, b: str) -> bool:
+    """Igual sin contar el formato: Workday muestra «305 3438734» para «3053438734»."""
+    return re.sub(r"\W", "", a).lower() == re.sub(r"\W", "", b).lower()
+
+
 def _fill(page, field_id: str, value: str) -> None:
     box = page.locator(f"[id='{field_id}']")
-    if box.count() and value:
+    if not box.count() or not value or _same(box.input_value(), value):
+        return  # reescribir el teléfono ya formateado lo dejaba sin respuesta en la revisión (lote real, 2026-11-29)
+    box.fill(value)
+    if not _same(box.input_value(), value):  # un bloque recién añadido puede redibujarse y perder lo escrito
+        time.sleep(1)
         box.fill(value)
-        if box.input_value() != value:  # un bloque recién añadido puede redibujarse y perder lo escrito
-            time.sleep(1)
-            box.fill(value)
 
 
 def _delete_block(page, field_id: str) -> bool:
@@ -247,17 +253,35 @@ def _drop_empty(page, kind: str, key: str) -> None:
             time.sleep(0.8)
 
 
+def _wait_sections(page, seconds: float = 25) -> None:
+    """Espera a que «Mi experiencia» termine de dibujarse: con un borrador de muchos bloques tarda, y el bot no veía
+    qué borrar y sumaba otra copia de la experiencia en cada ensayo (llegaron a 14, lote real del 2026-11-29)."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline and not page.locator("[data-automation-id=add-button]").count():
+        time.sleep(0.5)
+    last, stable = -1, 0
+    while time.monotonic() < deadline and stable < 2:
+        count = page.locator(f"{FLOW} [id]").count()
+        stable = stable + 1 if count == last else 0
+        last = count
+        time.sleep(1)
+
+
 def _remove_all(page, prefix: str) -> None:
-    """Borra los bloques (experiencia, estudios) que dejó el autocompletado: lee mal el CV."""
-    for _ in range(12):
+    """Borra los bloques (experiencia, estudios) que dejó el autocompletado (lee mal el CV) o un borrador."""
+    for _ in range(60):
+        before = len(_blocks(page, prefix))
         removed = page.evaluate("""prefix => { const e = [...document.querySelectorAll('[id^="' + prefix + '-"]')][0];
             let block = e; while (block && !(block.querySelectorAll && [...block.querySelectorAll('button')]
                 .some(b => /^(eliminar|delete|remove)/i.test(b.innerText.trim())))) block = block.parentElement;
             const b = block && [...block.querySelectorAll('button')].find(b => /^(eliminar|delete|remove)/i.test(b.innerText.trim()));
             if (b) b.click(); return !!b; }""", prefix)
-        time.sleep(0.8)
         if not removed:
             return
+        for _ in range(10):
+            time.sleep(0.4)
+            if len(_blocks(page, prefix)) < before:
+                break
 
 
 def _blocks(page, kind: str) -> set[str]:
@@ -334,6 +358,7 @@ def _my_information(page, person: Person, source: list[str]) -> list[str]:
 
 def _my_experience(page, profile: dict, person: Person, cv_pdf: Path) -> list[str]:
     missing = []
+    _wait_sections(page)
     _remove_all(page, "workExperience")
     _remove_all(page, "education")
     for exp in profile.get("experiences") or []:
