@@ -32,6 +32,8 @@ NEXT = "[data-automation-id=pageFooterNextButton]"
 FLOW = "[data-automation-id=applyFlowPage]"
 DONE = re.compile(r"(application|solicitud) (was |has been |ha sido )?(submitted|enviada|recibida)|congratulations|"
                   r"felicitaciones|gracias por (postularte|tu solicitud|enviar)|thank you for applying", re.I)
+# Lo que muestra Workday en lugar de la oferta cuando ya no existe (solo se mira si no hay oferta en la página).
+GONE = re.compile(r"no existe|doesn.t exist|does not exist|no longer|ya no (est[aá]|se encuentra) disponible|not available", re.I)
 ALREADY = re.compile(r"already applied|ya (te has postulado|has enviado|se ha postulado|ha solicitado)|you've applied", re.I)
 DECLINE = ("not wish", "decline", "prefer not", "prefiero no", "no deseo", "no quiero", "don't wish", "do not wish")
 _YEAR_DEGREES = (  # del título del perfil a las opciones de Workday (en el orden en que se prueban)
@@ -424,19 +426,42 @@ def _disclosures(page, overrides: dict[str, str]) -> list[str]:
     return missing
 
 
+def _offer_state(page, timeout: float = 40, grace: float = 5) -> str:
+    """Espera a que Workday dibuje la oferta: la cabecera con la cuenta aparece antes que «Postular» (el quinto lote real
+    buscó el botón a los 5 s y dio por cerrada una oferta abierta, 2026-11-28). «abierta», «postulada», «cerrada» o
+    «» si no cargó."""
+    deadline = time.monotonic() + timeout
+    posting_since = None
+    while time.monotonic() < deadline:
+        body = page.inner_text("body")
+        if ALREADY.search(body):
+            return "postulada"
+        if page.locator("[data-automation-id=adventureButton]").count():
+            return "abierta"
+        if page.locator("[data-automation-id=jobPostingPage]").count():
+            posting_since = posting_since or time.monotonic()
+            if time.monotonic() - posting_since >= grace:  # la oferta está y el botón no llegó
+                return "cerrada"
+        elif GONE.search(body):
+            return "cerrada"
+        time.sleep(1)
+    return ""
+
+
 def apply(page, offer_url: str, cv_pdf: Path, answerer: Answerer, *, submit: bool, profile: dict, person: Person,
           overrides: dict[str, str], source: list[str]) -> ApplyResult:
     """Postula a una oferta de Workday con el CV de la vacante, con la sesión abierta por la persona."""
     page.goto(offer_url, wait_until="domcontentloaded")
-    time.sleep(5)
+    offer = _offer_state(page)
+    if not offer:
+        return ApplyResult("error", "La oferta de Workday no cargó")
     if not logged_in(page):
         return ApplyResult("sin_sesion", "La sesión de Workday se cerró")
-    if ALREADY.search(page.inner_text("body")):
+    if offer == "postulada":
         return ApplyResult("ya_postulada")
-    start = page.locator("[data-automation-id=adventureButton]")
-    if not start.count():
+    if offer == "cerrada":
         return ApplyResult("saltada", "La oferta ya no recibe postulaciones (cerrada)")
-    start.first.click()
+    page.locator("[data-automation-id=adventureButton]").first.click()
     time.sleep(4)
     for option in ("useMyLastApplication", "autofillWithResume", "applyManually"):
         choice = page.locator(f"[data-automation-id={option}]")
