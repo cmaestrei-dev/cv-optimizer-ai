@@ -95,13 +95,22 @@ def logged_in(page) -> bool:
 
 
 def wait_login(page, url: str, *, minutes: int = 15, poll: float = 3) -> bool:
-    """Abre el inicio de sesión y espera a que la persona entre en la ventana del bot."""
+    """Abre el inicio de sesión y espera a que la persona entre en la ventana del bot. Cada minuto dice en qué página
+    está (en la pestaña que vigila) para saber, si no detecta la sesión, qué ve."""
     page.goto(url, wait_until="domcontentloaded")
     deadline = time.monotonic() + minutes * 60
+    last_note = time.monotonic()
     while time.monotonic() < deadline:
         if logged_in(page):
             return True
+        if time.monotonic() - last_note >= 60:
+            last_note = time.monotonic()
+            pages = len(page.context.pages)
+            print(f"    (esperando en {page.url.split('?')[0][-60:]}" + (f"; hay {pages} pestañas: entra en la primera" if pages > 1 else "")
+                  + ")", flush=True)
         time.sleep(poll)
+    signin = page.locator("[data-automation-id=utilityButtonSignIn]").count()
+    print(f"    Al rendirme estaba en {page.url.split('?')[0][-70:]}; «Conectar» visible: {'sí' if signin else 'no'}.", flush=True)
     return False
 
 
