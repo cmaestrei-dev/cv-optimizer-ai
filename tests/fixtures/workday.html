@@ -10,7 +10,7 @@
 const params = new URLSearchParams(location.search);
 const logged = params.get('sesion') === '1';
 document.getElementById('header').innerHTML = logged
-  ? '<button data-automation-id="accountSettingsButton">camilo@example.com</button>'
+  ? '<button id="accountSettingsButton">camilo@example.com</button>'
   : '<button data-automation-id="utilityButtonSignIn">Conectar</button>';
 const STEPS = ['Rellenar automáticamente con currículo', 'Mi información', 'Mi experiencia', 'Preguntas de solicitud',
                'Revelación de información voluntaria', 'Revisión'];
