@@ -127,7 +127,7 @@ def test_a_saved_draft_is_redone_from_my_information(chromium, tmp_path):
     assert sent["gender"] == "Male"  # el borrador decía «I donot wish to answer»; el banco manda
     # las experiencias de ensayos anteriores se borran aunque el paso tarde en dibujarse (no se suma otra copia)
     assert not {30, 31, 32} & set(sent["work"])
-    assert sent["fields"]["phoneNumber--phoneNumber"] == "300 0000000"  # el teléfono con formato no se reescribe
+    assert sent["fields"]["phoneNumber--phoneNumber"] == "3000000000"  # escrito con el teclado, también sobre el del borrador
 
 
 def test_login_is_seen_as_workday_shows_it(chromium):
@@ -203,3 +203,14 @@ def test_a_course_is_never_a_degree_and_bank_answers_replace_a_draft():
     assert wd._stale(field, bank)
     assert not wd._stale({**field, "value": "Male"}, bank)
     assert not wd._stale({**field, "label": "Ethnicity"}, bank)
+
+
+def test_a_review_without_the_phone_is_never_sent(chromium):
+    # Con `fill`, Workday mostraba el número en «Mi información» y la revisión decía «Sin respuesta» (2026-11-29).
+    page = chromium.new_page()
+    page.route("**/*", lambda route, request: route.abort())
+    page.set_content('<div data-automation-id="applyFlowPage"><h3>Teléfono</h3><p>Sin respuesta</p></div>')
+    assert wd._review_problems(page, wait=1) == ["Teléfono"]
+    page.set_content('<div data-automation-id="applyFlowPage"><h3>Teléfono</h3><p>+573000000000 (Mobile)</p></div>')
+    assert wd._review_problems(page, wait=1) == []
+    page.close()

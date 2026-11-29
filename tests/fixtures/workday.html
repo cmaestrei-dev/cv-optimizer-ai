@@ -98,7 +98,9 @@ function render() {
       + '<label for="termsAndConditions--acceptTermsAndAgreements">Yes, I have read and consent to the terms and conditions*</label>'
       + '<input type="checkbox" id="termsAndConditions--acceptTermsAndAgreements" aria-required="true">';
   } else if (state.step === 5) {
-    body = '<p>Revisa tu solicitud.</p>';
+    // Workday guarda el teléfono solo si se escribe con el teclado; si no, la revisión dice «Sin respuesta»
+    body = '<p>Revisa tu solicitud.</p><h3>Teléfono</h3><p>'
+      + (state.phoneTyped ? `+57${state.fields['phoneNumber--phoneNumber']} (Mobile)` : 'Sin respuesta') + '</p>';
   }
   main.innerHTML = `<div data-automation-id="applyFlowPage">${progress()}<div id="body">${body}</div>${footer()}</div>`;
   if (!state.waiting) state.shown = state.step;
@@ -146,6 +148,7 @@ function wire() {
   });
   const aw = document.getElementById('add-work'); if (aw) aw.onclick = () => { snapshot(); state.work.push(nextWork++); render(); restore(); };
   const ae = document.getElementById('add-edu'); if (ae) ae.onclick = () => { snapshot(); state.edu.push({n: nextEdu++, school: ''}); render(); restore(); };
+  const ph = document.getElementById('phoneNumber--phoneNumber'); if (ph) ph.addEventListener('keydown', () => { state.phoneTyped = true; });
   const af = document.getElementById('autofill-file'); if (af) af.onchange = e => { state.resume = e.target.files[0].name; };
   const rf = document.getElementById('resume-file'); if (rf) rf.onchange = e => { state.resume = e.target.files[0].name; render(); restore(); };
   const df = document.querySelector('[data-automation-id=delete-file]'); if (df) df.onclick = () => { state.resume = ''; snapshot(); render(); restore(); };

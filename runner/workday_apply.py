@@ -338,10 +338,19 @@ def _my_information(page, person: Person, source: list[str]) -> list[str]:
         missing.append(fields["source--source"]["label"] or "¿Cómo nos ha conocido?")
     for fid, value in (("name--legalName--firstName", person.first), ("name--legalName--lastName", person.last),
                        ("name--legalName--secondaryLastName", person.second_last),
-                       ("address--addressLine1", person.address), ("address--city", person.city),
-                       ("phoneNumber--phoneNumber", re.sub(r"\D", "", person.phone)[-10:])):
+                       ("address--addressLine1", person.address), ("address--city", person.city)):
         if fid in fields:
             _fill(page, fid, value)
+    phone = page.locator("[id='phoneNumber--phoneNumber']")
+    if phone.count() and person.phone:
+        # Workday guarda el teléfono solo si se escribe con el teclado y se sale del campo: con `fill` el campo lo mostraba
+        # y la revisión decía «Sin respuesta» (ensayos en Unisys, 2026-11-29)
+        phone.click()
+        page.keyboard.press("Control+A")
+        page.keyboard.press("Delete")
+        phone.press_sequentially(re.sub(r"\D", "", person.phone)[-10:], delay=60)
+        page.keyboard.press("Tab")
+        time.sleep(0.5)
     unset = normalize(fields.get("phoneNumber--phoneType", {}).get("value", "x")).startswith(("seleccione", "select"))
     if unset and not _choose(page, "phoneNumber--phoneType", "", prefer=("mobile", "movil", "celular", "cell")):
         missing.append("Tipo de dispositivo telefónico")
@@ -492,6 +501,17 @@ def _disclosures(page, overrides: dict[str, str]) -> list[str]:
     return missing
 
 
+def _review_problems(page, wait: float = 15) -> list[str]:
+    """Lo que la revisión muestra vacío y debe ir (el teléfono se perdía sin que ningún paso lo dijera)."""
+    text = ""
+    for _ in range(int(wait)):  # la revisión tarda en cargar
+        text = page.locator(FLOW).inner_text() if page.locator(FLOW).count() else ""
+        if re.search(r"Tel[eé]fono|Phone", text):
+            break
+        time.sleep(1)
+    return ["Teléfono"] if re.search(r"(Tel[eé]fono|Phone)\s*\n\s*(Sin respuesta|No response)", text) else []
+
+
 def _offer_state(page, timeout: float = 40, grace: float = 5) -> str:
     """Espera a que Workday dibuje la oferta: la cabecera con la cuenta aparece antes que «Postular» (el quinto lote real
     buscó el botón a los 5 s y dio por cerrada una oferta abierta, 2026-11-28). «abierta», «postulada», «cerrada» o
@@ -577,6 +597,8 @@ def apply(page, offer_url: str, cv_pdf: Path, answerer: Answerer, *, submit: boo
             return ApplyResult("error", f"Workday se quedó en «{step}»")
     else:
         return ApplyResult("error", "Workday no llegó a la revisión")
+    if problems := _review_problems(page):
+        return ApplyResult("error", "La revisión de Workday muestra sin respuesta: " + ", ".join(problems))
     if not submit:
         if shot:  # para que la persona vea lo que se habría enviado (la revisión tarda en cargar)
             time.sleep(8)
