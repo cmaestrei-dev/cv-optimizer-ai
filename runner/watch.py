@@ -38,7 +38,7 @@ from runner.discover import UA, BlockedError
 
 WORKDAY_PER_ROUND = 3
 # Dónde puede postular el bot: con la sesión que abre la persona (lote) o sin cuenta (en cada vuelta)
-LOGIN_APPLY = ("successfactors",)
+LOGIN_APPLY = ("successfactors", "workday")  # Workday: cada empresa es una cuenta; la persona entra en la ventana del bot
 # Gupy y AIRA (portal «muevete» de Falabella): con la sesión que la persona dejó en el navegador del bot (entrar gupy/aira)
 AUTO_APPLY = ("teamtailor", "gupy", "muevete", "eightfold", "greenhouse", "ashby")
 PORTALS = ("successfactors", "workday", "eightfold", "getonbrd", "recruitee", "greenhouse", "lever", "ashby",
@@ -123,12 +123,18 @@ def load_sites(path: Path | None = None) -> list[Site]:
                           include=[str(w).lower() for w in item.get("incluir", BOARD_INCLUDE if portal == "getonbrd" else DEFAULT_INCLUDE)],
                           exclude=[str(w).lower() for w in item.get("excluir", BOARD_EXCLUDE if portal == "getonbrd" else DEFAULT_EXCLUDE)],
                           min_score=int(item.get("compatibilidad_minima", 60)), apply=bool(item.get("postular", False)),
-                          login_url=str(item.get("acceso", "")).strip(),
+                          login_url=str(item.get("acceso", "")).strip() or (workday_login(base) if portal == "workday" else ""),
                           signature=str(item.get("firma", "")).strip(),
                           answers={str(k): str(v) for k, v in (item.get("respuestas") or {}).items()}))
         if sites[-1].apply and portal in LOGIN_APPLY and not sites[-1].login_url.startswith("https://"):
             raise cfg.ConfigError(f"[[vigilar]] «{sites[-1].name}» con postular = true necesita «acceso» (https://…).")
     return sites
+
+
+def workday_login(base: str) -> str:
+    """La página de inicio de sesión de una empresa en Workday: `https://<host>/es/<sitio>/login`."""
+    m = re.match(r"(https://[^/]+)/(?:[a-z]{2}(?:-[A-Z]{2})?/)?([^/?#]+)", base)
+    return f"{m.group(1)}/es/{m.group(2)}/login" if m else ""
 
 
 def search_url(site: Site, term: str) -> str:

@@ -1,0 +1,181 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Workday falso</title></head>
+<body>
+<!-- Imitación de Workday con lo observado en Unisys el 2026-11-28: ids estables, listas de botón con li[role=option],
+     «¿Cómo nos ha conocido?» de dos niveles, fechas por teclado sobre la parte visible, el estudio mal leído por el
+     autocompletado y «Enviar» en la revisión. El estado de sesión lo da la página: ?sesion=1 -->
+<header id="header"></header>
+<main id="main"></main>
+<script>
+const params = new URLSearchParams(location.search);
+const logged = params.get('sesion') === '1';
+document.getElementById('header').innerHTML = logged
+  ? '<button data-automation-id="accountSettingsButton">camilo@example.com</button>'
+  : '<button data-automation-id="utilityButtonSignIn">Conectar</button>';
+const STEPS = ['Rellenar automáticamente con currículo', 'Mi información', 'Mi experiencia', 'Preguntas de solicitud',
+               'Revelación de información voluntaria', 'Revisión'];
+const state = {step: -1, source: '', phoneType: 'Seleccione un valor', fields: {}, work: [], edu: [], lang: {},
+               q: {}, gender: 'Seleccione un valor', terms: false, resume: '', dates: {}};
+let nextWork = 48, nextEdu = 20, activeDate = null, typed = '';
+const main = document.getElementById('main');
+
+function opt(list) { return '<ul role="listbox">' + list.map(o => `<li role="option">${o}</li>`).join('') + '</ul>'; }
+function closeLists() { document.querySelectorAll('[role=listbox].open, .prompt').forEach(e => e.remove()); }
+function listButton(id, label, value, options, onpick) {
+  setTimeout(() => {
+    document.getElementById(id).onclick = (ev) => {
+      closeLists();
+      const ul = document.createElement('ul'); ul.setAttribute('role', 'listbox'); ul.className = 'open';
+      ['Seleccione un valor', ...options].forEach(o => { const li = document.createElement('li'); li.setAttribute('role', 'option');
+        li.textContent = o; li.onclick = () => { onpick(o); ev.target.textContent = o; ul.remove(); }; ul.appendChild(li); });
+      ev.target.after(ul);
+    };
+  });
+  return `<label for="${id}">${label}*</label><button type="button" id="${id}">${value}</button>`;
+}
+function dateField(prefix, withMonth) {
+  const parts = withMonth ? ['Month', 'Year'] : ['Year'];
+  return parts.map(p => `<div id="${prefix}-dateSection${p}-display" tabindex="0" class="date">${(state.dates[prefix] || {})[p] || (p === 'Month' ? 'MM' : 'AAAA')}</div>`).join('');
+}
+document.addEventListener('click', e => {
+  const d = e.target.closest('.date');
+  if (d) { activeDate = d.id.replace(/-dateSection(Month|Year)-display$/, ''); typed = ''; }
+});
+document.addEventListener('keydown', e => {
+  if (!activeDate || !/^\d$/.test(e.key)) return;
+  typed += e.key;
+  const withMonth = !!document.getElementById(activeDate + '-dateSectionMonth-display');
+  const s = state.dates[activeDate] = state.dates[activeDate] || {};
+  if (withMonth) { s.Month = typed.slice(0, 2); s.Year = typed.slice(2, 6); } else { s.Year = typed.slice(0, 4); }
+  for (const p of ['Month', 'Year']) { const el = document.getElementById(`${activeDate}-dateSection${p}-display`); if (el && s[p]) el.textContent = s[p]; }
+});
+
+function progress() {
+  return `<div data-automation-id="progressBarActiveStep">current step ${state.step + 1} of 6\n${STEPS[state.step]}</div>`;
+}
+function footer() {
+  return `<div data-automation-id="pageFooter"><button data-automation-id="pageFooterBackButton" type="button">Volver</button>`
+    + `<button data-automation-id="pageFooterNextButton" type="button">${state.step === 5 ? 'Enviar' : 'Guardar y continuar'}</button></div>`;
+}
+function input(id, label, required, value) {
+  return `<label for="${id}">${label}${required ? '*' : ''}</label><input id="${id}" ${required ? 'aria-required="true"' : ''} value="${value || ''}">`;
+}
+
+function render() {
+  let body = '';
+  if (state.step === 0) {
+    body = '<input type="file" id="autofill-file">';
+  } else if (state.step === 1) {
+    body = `<label for="source--source">¿Cómo nos ha conocido?*</label><div><input id="source--source" aria-required="true">
+              <div data-automation-id="selectedItemList">${state.source ? `<div data-automation-id="selectedItem">${state.source}</div>` : ''}</div></div>`
+      + input('name--legalName--firstName', 'Nombre(s) de pila', true, 'Camilo')
+      + input('name--legalName--lastName', 'Apellido paterno', true, 'Maestre')
+      + input('name--legalName--secondaryLastName', 'Apellido materno', false)
+      + input('address--addressLine1', 'Línea de dirección 1', true)
+      + input('address--city', 'Ciudad', false, 'Cartagena')
+      + listButton('phoneNumber--phoneType', 'Tipo de dispositivo telefónico', state.phoneType, ['Landline', 'Mobile'], v => state.phoneType = v)
+      + input('phoneNumber--phoneNumber', 'Número de teléfono', true, '+57 300 000 0000');
+  } else if (state.step === 2) {
+    body = '<h3>Experiencia profesional</h3><div id="work">' + state.work.map(w => workBlock(w)).join('') + '</div>'
+      + '<button type="button" data-automation-id="add-button" id="add-work">Añadir</button>'
+      + '<section><h3>Estudios</h3><div id="edu">' + state.edu.map(x => eduBlock(x)).join('') + '</div>'
+      + '<button type="button" data-automation-id="add-button" id="add-edu">Añadir más</button></section>'
+      + '<h3>Idiomas</h3><div>' + listButton('language-11--language', 'Idioma', 'English', ['English', 'Spanish'], () => {})
+      + '<label for="language-11--native">Hablo este idioma con fluidez.</label><input type="checkbox" id="language-11--native">'
+      + listButton('language-11--read', 'Read', state.lang.read || 'Seleccione un valor', ['High', 'Low', 'Moderate'], v => state.lang.read = v)
+      + listButton('language-11--speak', 'Speak', state.lang.speak || 'Seleccione un valor', ['High', 'Low', 'Moderate'], v => state.lang.speak = v)
+      + '<button type="button" data-automation-id="delete-file">Eliminar archivo</button></div>'
+      + `<div>${state.resume ? state.resume + ' successfully uploaded' : ''}</div><input type="file" id="resume-file">`;
+  } else if (state.step === 3) {
+    body = listButton('primaryQuestionnaire--1', 'Are you legally eligible to work in the country to which you are applying?', state.q['1'] || 'Seleccione un valor', ['Yes', 'No'], v => state.q['1'] = v)
+      + listButton('primaryQuestionnaire--2', 'Have you previously worked for our company?', state.q['2'] || 'Seleccione un valor', ['Yes', 'No'], v => state.q['2'] = v);
+  } else if (state.step === 4) {
+    body = listButton('personalInfoPerson--gender', 'Please select your gender', state.gender, ['Female', 'I donot wish to answer', 'Male'], v => state.gender = v)
+      + '<label for="termsAndConditions--acceptTermsAndAgreements">Yes, I have read and consent to the terms and conditions*</label>'
+      + '<input type="checkbox" id="termsAndConditions--acceptTermsAndAgreements" aria-required="true">';
+  } else if (state.step === 5) {
+    body = '<p>Revisa tu solicitud.</p>';
+  }
+  main.innerHTML = `<div data-automation-id="applyFlowPage">${progress()}<div id="body">${body}</div>${footer()}</div>`;
+  wire();
+}
+function workBlock(w) {
+  return `<div class="block" id="block-${w}"><h4>Experiencia ${w}</h4><button type="button" class="del">Eliminar</button>`
+    + input(`workExperience-${w}--jobTitle`, 'Título de puesto', true) + input(`workExperience-${w}--companyName`, 'Empresa', true)
+    + input(`workExperience-${w}--location`, 'Ubicación', false)
+    + `<label for="workExperience-${w}--currentlyWorkHere">Actualmente trabajo aquí</label><input type="checkbox" id="workExperience-${w}--currentlyWorkHere">`
+    + dateField(`workExperience-${w}--startDate`, true) + dateField(`workExperience-${w}--endDate`, true)
+    + `<label for="workExperience-${w}--roleDescription">Descripción de rol</label><textarea id="workExperience-${w}--roleDescription"></textarea></div>`;
+}
+function eduBlock(x) {
+  return `<div class="block" id="block-edu-${x.n}"><h4>Estudios ${x.n}</h4><button type="button" class="del">Eliminar</button>`
+    + input(`education-${x.n}--schoolName`, 'Centro de estudios o universidad', true, x.school)
+    + listButton(`education-${x.n}--degree`, 'Titulación', 'Seleccione un valor', ['High School', 'Associate Level Degree', "Bachelor's", "Master's", 'Certificate'], () => {})
+    + dateField(`education-${x.n}--firstYearAttended`, false) + dateField(`education-${x.n}--lastYearAttended`, false) + '</div>';
+}
+function snapshot() {
+  // guarda en el estado lo escrito antes de redibujar
+  document.querySelectorAll('#body input:not([type=file]):not([type=checkbox]), #body textarea').forEach(e => { if (e.id) state.fields[e.id] = e.value; });
+  document.querySelectorAll('#body input[type=checkbox]').forEach(e => { state.fields[e.id] = e.checked; });
+  document.querySelectorAll('#body button[id]').forEach(b => { if (b.id.includes('--')) state.fields[b.id] = b.textContent; });
+}
+function wire() {
+  const src = document.getElementById('source--source');
+  if (src) src.onclick = () => {
+    closeLists();
+    const box = document.createElement('div'); box.className = 'prompt';
+    const show = (items, sub) => { box.innerHTML = items.map(i => `<div data-automation-id="promptOption">${i}</div>`).join('');
+      box.querySelectorAll('[data-automation-id=promptOption]').forEach(o => o.onclick = () => {
+        if (!sub && o.textContent === 'Acme Careers') show(['Acme Careers Site'], true);
+        else if (sub) { state.source = o.textContent; snapshot(); render(); restore(); }
+      }); };
+    show(['Job Sites', 'Referral', 'Acme Careers'], false);
+    src.after(box);
+  };
+  document.querySelectorAll('.del').forEach(b => b.onclick = () => {
+    snapshot();
+    const id = b.parentElement.id;
+    if (id.startsWith('block-edu-')) state.edu = state.edu.filter(x => `block-edu-${x.n}` !== id);
+    else state.work = state.work.filter(w => `block-${w}` !== id);
+    render();
+  });
+  const aw = document.getElementById('add-work'); if (aw) aw.onclick = () => { snapshot(); state.work.push(nextWork++); render(); restore(); };
+  const ae = document.getElementById('add-edu'); if (ae) ae.onclick = () => { snapshot(); state.edu.push({n: nextEdu++, school: ''}); render(); restore(); };
+  const af = document.getElementById('autofill-file'); if (af) af.onchange = e => { state.resume = e.target.files[0].name; };
+  const rf = document.getElementById('resume-file'); if (rf) rf.onchange = e => { state.resume = e.target.files[0].name; render(); restore(); };
+  const df = document.querySelector('[data-automation-id=delete-file]'); if (df) df.onclick = () => { state.resume = ''; snapshot(); render(); restore(); };
+  document.querySelector('[data-automation-id=pageFooterNextButton]').onclick = next;
+  document.querySelector('[data-automation-id=pageFooterBackButton]').onclick = () => { snapshot(); if (state.step > 1) { state.step -= 1; render(); restore(); } };
+}
+function restore() {
+  for (const [id, v] of Object.entries(state.fields)) { const e = document.getElementById(id); if (!e) continue;
+    if (e.type === 'checkbox') e.checked = v; else if (e.tagName === 'BUTTON') { if (v && !/^Seleccione/.test(v)) e.textContent = v; } else e.value = v; }
+}
+function error(msg) { main.querySelector('#body').insertAdjacentHTML('afterbegin', `<div data-automation-id="errorMessage">${msg}</div>`); }
+async function next() {
+  snapshot();
+  const f = state.fields;
+  if (state.step === 1 && (!state.source || !f['address--addressLine1'] || /^Seleccione/.test(state.phoneType))) return error('Faltan campos obligatorios');
+  if (state.step === 2 && (!state.work.length || state.edu.some(x => /^Seleccione/.test(f[`education-${x.n}--degree`] || 'Seleccione')) || !state.lang.read)) return error('Completa tu experiencia');
+  if (state.step === 4 && (!f['termsAndConditions--acceptTermsAndAgreements'] || /^Seleccione/.test(state.gender))) return error('Acepta los términos');
+  if (state.step === 5) {
+    const data = {fields: f, source: state.source, phoneType: state.phoneType, work: state.work, edu: state.edu.map(x => x.n),
+                  lang: state.lang, q: state.q, gender: state.gender, resume: state.resume, dates: state.dates};
+    await fetch('/submit', {method: 'POST', body: JSON.stringify(data)});
+    main.innerHTML = '<h2>Application Submitted</h2><p>Your application was submitted.</p>';
+    return;
+  }
+  if (state.step === 1) state.edu = [{n: 14, school: 'Ingeniería de Sistemas'}];  // lo que deja el autocompletado
+  state.step += 1; render(); restore();
+}
+if (location.pathname.includes('/job/')) {
+  main.innerHTML = '<h1>Agente de soporte</h1><button data-automation-id="adventureButton">Solicitar</button><div id="opts"></div>';
+  document.querySelector('[data-automation-id=adventureButton]').onclick = () => {
+    document.getElementById('opts').innerHTML = '<button data-automation-id="autofillWithResume">Autocompletar</button><button data-automation-id="applyManually">Manual</button>';
+    document.querySelector('[data-automation-id=autofillWithResume]').onclick = () => {
+      if (params.get('borrador') === '1') { state.step = 4; state.edu = [{n: 14, school: 'Ingeniería de Sistemas'}]; } else state.step = 0;
+      render(); };
+  };
+}
+</script>
+</body></html>

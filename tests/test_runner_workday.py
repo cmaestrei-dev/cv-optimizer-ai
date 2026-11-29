@@ -1,0 +1,123 @@
+"""Postular en Workday en lote (pedido del dueño, 2026-11-28) contra una imitación con lo observado en Unisys: listas de
+botón, «¿Cómo nos ha conocido?» de dos niveles, fechas por teclado, el estudio que el autocompletado lee mal y «Enviar»
+en la revisión. Sin red: Playwright sirve la imitación."""
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from runner import workday_apply as wd
+
+playwright = pytest.importorskip("playwright.sync_api")
+
+PAGE = (Path(__file__).parent / "fixtures" / "workday.html").read_text(encoding="utf-8")
+OFFER = "https://acme.wd1.myworkdayjobs.com/es/Acme/job/Bogota/Agente-de-soporte_REQ1?sesion=1"
+PROFILE = {
+    "experiences": [
+        {"role": "Desarrollador Fullstack", "company": "El Arte de Nicolás", "period_text": "mayo de 2026 - Presente",
+         "country": "Colombia", "achievements": [{"text": "Pagos: integré la pasarela Wompi con webhooks firmados."},
+                                                 {"text": "Desarrollé el panel de administración con React."}]},
+        {"role": "Analista Ciberseguridad Jr", "company": "Equimat", "period_text": "enero de 2026 - abril de 2026",
+         "country": "Colombia", "achievements": [{"text": "Contuve una intrusión."}]},
+    ],
+    "education": [
+        {"title": "Ingeniería de Sistemas", "institution": "Universidad de Cartagena", "period_text": "2022 – 2027"},
+        {"title": "Programación Con Ruby", "institution": "Código Facilito", "period_text": "2025"},  # curso: no va
+        {"title": "Técnico Profesional en Desarrollo de Software", "institution": "Universidad Autónoma de Bucaramanga",
+         "period_text": "2021 - 2022"},
+    ],
+}
+PERSON = wd.Person("Camilo Andres", "Maestre", "Iglesias", "Cr 83B, barrio Los Alpes", "Cartagena", "+57 300 000 0000",
+                   "https://www.linkedin.com/in/camilo", "https://github.com/camilo", "A2")
+BANK = {"legally eligible to work": "Sí", "previously worked for our company": "No", "gender|genero": "Masculino (Male, hombre)"}
+
+
+@pytest.fixture(scope="module")
+def chromium():
+    with playwright.sync_playwright() as p:
+        try:
+            b = p.chromium.launch(headless=True)
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"Sin Chromium para Playwright: {e}")
+        yield b
+        b.close()
+
+
+class FakeWorkday:
+    def __init__(self):
+        self.posts = []
+
+    def handle(self, route, request):
+        if request.method == "POST":
+            self.posts.append(json.loads(request.post_data))
+            return route.fulfill(status=200, body="{}")
+        return route.fulfill(status=200, content_type="text/html; charset=utf-8", body=PAGE)
+
+
+def run(chromium, tmp_path, *, submit=True, bank=None, offer=OFFER):
+    fake = FakeWorkday()
+    page = chromium.new_page()
+    page.route("**/*", lambda route, request: route.abort())
+    page.route(re.compile(r"https://acme\.wd1\.myworkdayjobs\.com/.*"), fake.handle)
+    cv = tmp_path / "Camilo_Maestre_Agente_de_soporte_Acme.pdf"
+    cv.write_bytes(b"%PDF-1.4 prueba")
+    try:
+        result = wd.apply(page, offer, cv, lambda qs: {}, submit=submit, profile=PROFILE, person=PERSON,
+                          overrides=BANK if bank is None else bank, source=["careers", "sitio web"])
+    finally:
+        page.close()
+    return result, fake
+
+
+def test_fills_every_step_from_the_profile_and_sends(chromium, tmp_path):
+    result, fake = run(chromium, tmp_path)
+    assert result.status == "enviada", result
+    (sent,) = fake.posts
+    f = sent["fields"]
+    assert (f["name--legalName--firstName"], f["name--legalName--secondaryLastName"]) == ("Camilo Andres", "Iglesias")
+    assert (f["address--addressLine1"], f["phoneNumber--phoneNumber"]) == ("Cr 83B, barrio Los Alpes", "3000000000")
+    assert sent["source"] == "Acme Careers Site" and sent["phoneType"] == "Mobile"
+    # la experiencia sale del perfil (el autocompletado no la trae) y el estudio mal leído se borró
+    assert len(sent["work"]) == 2 and 14 not in sent["edu"] and len(sent["edu"]) == 2  # sin el curso
+    first = sent["work"][0]
+    assert f[f"workExperience-{first}--jobTitle"] == "Desarrollador Fullstack" and f[f"workExperience-{first}--currentlyWorkHere"] is True
+    assert sent["dates"][f"workExperience-{first}--startDate"] == {"Month": "05", "Year": "2026"}
+    assert f[f"workExperience-{first}--roleDescription"].startswith("Integré la pasarela Wompi")  # sin la etiqueta «Pagos:»
+    second = sent["work"][1]
+    assert sent["dates"][f"workExperience-{second}--endDate"] == {"Month": "04", "Year": "2026"}
+    degrees = [f[f"education-{n}--degree"] for n in sent["edu"]]
+    assert degrees == ["Bachelor's", "Associate Level Degree"]
+    assert sent["dates"][f"education-{sent['edu'][0]}--lastYearAttended"] == {"Year": "2027"}
+    assert sent["lang"] == {"read": "Low", "speak": "Low"}  # inglés A2
+    assert sent["q"] == {"1": "Yes", "2": "No"} and sent["gender"] == "Male"
+    assert f["termsAndConditions--acceptTermsAndAgreements"] is True and sent["resume"].endswith("Acme.pdf")
+
+
+def test_dry_run_stops_at_review_and_missing_answers_never_send(chromium, tmp_path):
+    dry, fake = run(chromium, tmp_path, submit=False)
+    assert dry.status == "revisada" and fake.posts == []
+    missing, fake = run(chromium, tmp_path, bank={})
+    assert missing.status == "saltada" and fake.posts == []
+    assert any("legally eligible" in q for q in missing.unanswered)
+
+
+def test_names_and_login_page():
+    assert wd.split_legal_name("Camilo Andres Maestre Iglesias") == ("Camilo Andres", "Maestre", "Iglesias")
+    assert wd.split_legal_name("Ana Gómez") == ("Ana", "Gómez", "")
+    from runner import watch
+
+    assert watch.workday_login("https://unisys.wd5.myworkdayjobs.com/External") == "https://unisys.wd5.myworkdayjobs.com/es/External/login"
+    assert watch.workday_login("https://accenture.wd103.myworkdayjobs.com/en-US/AccentureCareers") == (
+        "https://accenture.wd103.myworkdayjobs.com/es/AccentureCareers/login")
+
+
+
+def test_a_saved_draft_is_redone_from_my_information(chromium, tmp_path):
+    # El ensayo del 2026-11-28 dejó un borrador en Unisys: Workday reanuda en un paso avanzado, con datos viejos. El bot
+    # vuelve hasta «Mi información» y rehace todo antes de enviar.
+    result, fake = run(chromium, tmp_path, offer=OFFER + "&borrador=1")
+    assert result.status == "enviada", result
+    (sent,) = fake.posts
+    assert len(sent["work"]) == 2 and 14 not in sent["edu"] and sent["source"] == "Acme Careers Site"
