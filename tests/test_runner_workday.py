@@ -136,5 +136,26 @@ def test_login_is_seen_as_workday_shows_it(chromium):
     # Tercer lote real: ya en «/userHome» la cabecera aún mostraba «Conectar». Esa página solo se abre tras entrar.
     from types import SimpleNamespace
 
-    home = SimpleNamespace(url="https://unisys.wd5.myworkdayjobs.com/es/External/userHome", locator=lambda sel: SimpleNamespace(count=lambda: 0))
+    home = SimpleNamespace(url="https://unisys.wd5.myworkdayjobs.com/es/External/userHome", locator=lambda sel: SimpleNamespace(count=lambda: 0),
+                           evaluate=lambda js: "https://unisys.wd5.myworkdayjobs.com/es/External/userHome")
     assert wd.logged_in(home)
+
+
+def test_a_live_session_skips_the_login_and_an_expired_one_waits(chromium):
+    # Cuarto lote real: el dueño llegó a «/userHome» en el último minuto. Si la sesión del navegador del bot sigue viva,
+    # la página del candidato abre sin pedir nada; si no, Workday manda al inicio de sesión y el bot espera allí.
+    def serve(alive):
+        def handle(route, request):
+            if "/userHome" in request.url and not alive:
+                return route.fulfill(status=200, content_type="text/html",
+                                     body="<script>location.replace(location.href.replace('/userHome', '/login'))</script>")
+            return route.fulfill(status=200, content_type="text/html", body="<header></header>")
+        return handle
+
+    login = "https://acme.wd1.myworkdayjobs.com/es/Acme/login"
+    for alive in (True, False):
+        page = chromium.new_page()
+        page.route("**/*", serve(alive))
+        assert wd.wait_login(page, login, minutes=0) is alive
+        assert ("/login" in page.url) is not alive
+        page.close()
