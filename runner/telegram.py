@@ -198,6 +198,15 @@ def manual_items() -> list[dict]:
     return [i for i in items if isinstance(i, dict) and i.get("id") not in done] if isinstance(items, list) else []
 
 
+def mark_manual_done(ids: list[str]) -> None:
+    """Saca de /manuales esas postulaciones (las marca la persona con /hecha, o el bot si la app ya las resolvió)."""
+    if not ids:
+        return
+    done = _read_json(MANUAL_DONE, [])
+    done = (done if isinstance(done, list) else []) + [i for i in ids if i not in done]
+    _write_private(MANUAL_DONE, json.dumps(done))
+
+
 def manual_message(item: dict) -> str:
     lines = [f"Postulación para enviar TÚ: {item.get('titulo', '')} — {item.get('empresa', '')}"]
     if item.get("puntaje") is not None:
@@ -369,9 +378,7 @@ def handle(text: str, state: State, listed: list[str]) -> tuple[str, list[str]]:
         if not rest.strip().isdigit() or not 1 <= int(rest) <= len(items):
             return "Escribe /hecha N (N es el número de /manuales).", listed
         item = items[int(rest) - 1]
-        done = _read_json(MANUAL_DONE, [])
-        done.append(item["id"])
-        _write_private(MANUAL_DONE, json.dumps(done))
+        mark_manual_done([item["id"]])
         return f"¡Bien! Marqué como enviada: {item.get('titulo', '')} — {item.get('empresa', '')}.", listed
     if command == "/hoy":
         return _today_sent(state), listed

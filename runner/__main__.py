@@ -599,7 +599,8 @@ def _hand_over(api: Api, v: dict, name: str, note: str, answers: dict[str, str] 
         app = {}
     item = {"id": sha256(v["url"].encode()).hexdigest()[:12], "url": v["url"], "titulo": app.get("role") or f"Vacante de {name}",
             "empresa": app.get("company") or name, "cv": v.get("cv") or "", "nota": note, "motivo": "",
-            "respuestas": "\n\n".join(f"• {q}\n{a}" for q, a in (answers or {}).items()), "puntaje": v.get("puntaje")}
+            "respuestas": "\n\n".join(f"• {q}\n{a}" for q, a in (answers or {}).items()), "puntaje": v.get("puntaje"),
+            "app": v.get("app")}
     sent = telegram.add_manual(item)
     print(f"    Para ti: {note}" + (" (te lo mandé por Telegram)" if sent else ""))
 
@@ -834,8 +835,15 @@ def cmd_diario(_args) -> int:
         except Exception:  # noqa: BLE001 — el seguimiento nunca tumba la vuelta
             traceback.print_exc()
             news = ""
+        settled = 0
+        try:
+            settled = _settle_manuals(Api(conf.api, conf.token), State(cfg.DATA_DIR / "estado.json"))
+        except Exception:  # noqa: BLE001 — tampoco la limpieza de /manuales
+            traceback.print_exc()
         state = State(cfg.DATA_DIR / "estado.json")
         notice = f"Hoy: {state.today('enviadas')} enviadas y {state.today('preparadas')} preparadas.{failed}"
+        if settled:
+            notice += f" Quité {settled} de /manuales: la app ya las tiene enviadas o descartadas."
         if companies := state.today(_key("enviadas", "empresas")):
             notice += f" Portales de empresas: {companies} enviadas."
         for portal, name in cfg.PORTALS.items():
@@ -859,6 +867,34 @@ def cmd_diario(_args) -> int:
         telegram.notify(notice + (f"\n\n{len(questions)} preguntas de filtro sin respuesta: /preguntas" if questions else "")
                         + ("\n\n" + watch.notice(watched) if watched else "") + ("\n\n" + news if news else ""))
         return code
+
+
+# Estados de la app que resuelven una postulación manual (enviada —aunque luego la rechacen— o descartada).
+_SETTLED = {**dict.fromkeys(("postulada", "en_revision", "entrevista", "oferta", "rechazada"), "ya enviada"),
+            "descartada": "descartada"}
+
+
+def _settle_manuals(api: Api, state: State) -> int:
+    """Quita de /manuales las que la app ya da por enviadas o descartadas. La lista crecía con vacantes resueltas: el
+    2026-11-29 tenía 25, entre ellas la de Unisys que el bot ya había enviado y una descartada por exigir inglés."""
+    from runner import telegram
+
+    apps = {v["url"].rstrip("/"): v["app"] for section in ("vistas", "vigiladas")
+            for v in state.data.get(section, {}).values() if isinstance(v, dict) and v.get("url") and v.get("app")}
+    settled = []
+    for item in telegram.manual_items():
+        app_id = item.get("app") or apps.get((item.get("url") or "").rstrip("/"))
+        if not app_id:
+            continue
+        try:
+            status = api.get(f"/applications/{app_id}").get("status", "")
+        except ApiError:
+            continue
+        if why := _SETTLED.get(status):
+            settled.append(item["id"])
+            print(f"/manuales: {item.get('titulo', '')[:60]} — {item.get('empresa', '')}: {why} en la app; la quito de la lista.")
+    telegram.mark_manual_done(settled)
+    return len(settled)
 
 
 def _follow_up(api: Api, state: State) -> str:
@@ -1088,7 +1124,8 @@ def _handle_post(api: Api, conf: cfg.Config, post, who: str, state: State | None
         return {"estado": "correo", "app": vacancy.id, "para": to}
     item = {"id": sha256(post.url.encode()).hexdigest()[:12], "url": post.url, "titulo": vacancy.role,
             "empresa": vacancy.company or post.author, "cv": cv_path, "nota": _how_to_apply(post, text, who),
-            "motivo": f"no la envié por correo: {why[0]}" if why else "", "respuestas": "", "puntaje": vacancy.score}
+            "motivo": f"no la envié por correo: {why[0]}" if why else "", "respuestas": "", "puntaje": vacancy.score,
+            "app": vacancy.id}
     telegram.add_manual(item)
     print(f"  ✓ {vacancy.score:>3}  {vacancy.role} — {item['empresa']}: CV listo, enviado a Telegram (publicación)")
     return {"estado": "manual", "app": vacancy.id}
@@ -1460,7 +1497,8 @@ def _prepare_watched(api: Api, state: State, sites, *, limit: int = WATCH_PER_RO
         if info["closes"]:
             note += f" Cierra el {info['closes']:%d/%m/%Y}."
         item = {"id": sha256(rec["url"].encode()).hexdigest()[:12], "url": rec["url"], "titulo": vacancy.role or rec.get("cargo", ""),
-                "empresa": company, "cv": cv_path, "nota": note, "motivo": "", "respuestas": "", "puntaje": vacancy.score}
+                "empresa": company, "cv": cv_path, "nota": note, "motivo": "", "respuestas": "", "puntaje": vacancy.score,
+                "app": vacancy.id}
         telegram.add_manual(item)
         sent += 1
         print(f"  ✓ {vacancy.score:>3}  {item['titulo']} — {site.name}: CV listo, enviado a Telegram")
