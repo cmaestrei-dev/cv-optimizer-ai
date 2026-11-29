@@ -17,6 +17,7 @@ import contextlib
 import getpass
 import re
 import sys
+import unicodedata
 from datetime import UTC, date, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,12 +29,17 @@ from runner.browser import LOGINS  # sin Playwright: solo direcciones y nombres 
 from runner.state import State
 
 
+def _plain(text: str) -> str:
+    """Minúsculas sin tildes: «QA Sênior» pasaba el filtro de «senior» (vuelta del 2026-11-29)."""
+    return unicodedata.normalize("NFKD", text.lower()).encode("ascii", "ignore").decode()
+
+
 def _excluded(card, conf: cfg.Config) -> str:  # tarjeta de cualquier portal
-    title, company = card.title.lower(), card.company.lower()
+    title, company = _plain(card.title), _plain(card.company)
     words = set(re.findall(r"\w+", title))  # palabras completas: «sr» no descarta «SRE»
-    if word := next((w for w in conf.exclude_words if w and (w in words if " " not in w else w in title)), ""):
+    if word := next((w for w in conf.exclude_words if w and (_plain(w) in words if " " not in w else _plain(w) in title)), ""):
         return f"el cargo contiene «{word}»"
-    if company and any(c and c in company for c in conf.exclude_companies):
+    if company and any(c and _plain(c) in company for c in conf.exclude_companies):
         return "empresa excluida"
     return ""
 
@@ -1009,10 +1015,24 @@ def _handle_post(api: Api, conf: cfg.Config, post, who: str, state: State | None
     if reason := scam_reason(post.text):
         print(f"  · {post.url}: omitida, {reason}")
         return {"estado": "estafa", "motivo": reason}
-    apps = []
+    apps, skipped = [], ""
     for url in post.job_links:  # ofertas de portales que el bot postula: a la bandeja de la app
+        body = {"url": url, "prepare": False}
+        if linkedin := re.search(r"linkedin\.com/jobs/view/(\d+)", url):
+            # la app no puede traer las de LinkedIn (le responde 429): el bot lee la oferta pública y manda el texto
+            try:
+                card, text = discover.offer(linkedin.group(1))
+            except (discover.BlockedError, OSError) as e:
+                card, text = None, ""
+                print(f"  · no pude leer {url} ({str(e)[:80]}); la app lo intenta")
+            if card and (reason := _excluded(card, conf) or _not_included(card.title, conf)):
+                print(f"  · {card.title} — {card.company}: omitida ({reason})")
+                skipped = skipped or reason
+                continue
+            if card and text:
+                body["text"] = f"{card.title}\n{card.company}\n{card.place}\n\n{text}"
         try:
-            out = api.post("/vacancies", {"url": url, "prepare": False})
+            out = api.post("/vacancies", body)
             print(f"  ✓ {out.get('role') or url} — {out.get('company') or ''}: a la bandeja (enlazada en la publicación)")
             apps.append(out["id"])
         except ApiError as e:
@@ -1024,6 +1044,8 @@ def _handle_post(api: Api, conf: cfg.Config, post, who: str, state: State | None
                 print(f"  · la app no pudo traer {url}: {e.detail}")
     if apps:
         return {"estado": "bandeja", "apps": apps}
+    if skipped:  # la oferta enlazada no sirve: la publicación no se analiza como si fuera otra vacante
+        return {"estado": "excluida", "motivo": skipped}
     if not post.looks_like_job():
         print(f"  · {post.url}: no parece una vacante")
         return {"estado": "no_es_vacante"}

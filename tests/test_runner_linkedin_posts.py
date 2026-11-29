@@ -227,15 +227,35 @@ def test_a_post_with_a_poster_gets_its_cv_and_goes_to_telegram(conf):
                             "Enlace de la publicación: https://brunofritsch.trabajando.cl/trabajo/6144725-ingeniero")
 
 
-def test_linked_portal_offers_go_to_the_inbox(conf):
+def test_linked_portal_offers_go_to_the_inbox(conf, monkeypatch):
     config, sent = conf
+    from runner import discover
+
+    offers = {"4312345678": (discover.Card("4312345678", "Ingeniero QA", "Acme", "Bogotá", None), "Pruebas automatizadas."),
+              "4399999999": (discover.Card("4399999999", "QA Sênior", "INDT", "Manaus", None), "Automação.")}
+    monkeypatch.setattr(discover, "offer", lambda job_id: offers[job_id])
     post = lp.Post("1", "Ana", "Buscamos QA", [("https://www.linkedin.com/jobs/view/4312345678/", "")])
     api = FakeApi()
     assert cli._handle_post(api, config, post, "") == {"estado": "bandeja", "apps": [5]}
-    assert api.posts == [("/vacancies", {"url": "https://www.linkedin.com/jobs/view/4312345678/", "prepare": False})]
+    # la app no puede traer las de LinkedIn (429, vuelta del 2026-11-29): el bot manda el texto de la oferta pública
+    assert api.posts == [("/vacancies", {"url": "https://www.linkedin.com/jobs/view/4312345678/", "prepare": False,
+                                         "text": "Ingeniero QA\nAcme\nBogotá\n\nPruebas automatizadas."})]
     assert cli._handle_post(FakeApi(link_status=409), config, post, "") == {"estado": "bandeja", "apps": [7]}
     assert cli._handle_post(FakeApi(link_status=503), config, post, "") is None  # se reintenta en otra vuelta
     assert api.added == [] and sent == []
+    # «Sênior» con tilde también es «senior»: ni a la bandeja ni se analiza la publicación como otra vacante
+    senior = lp.Post("2", "Ana", "Vaga QA", [("https://www.linkedin.com/jobs/view/4399999999/", "")])
+    api = FakeApi()
+    assert cli._handle_post(api, config, senior, "") == {"estado": "excluida", "motivo": "el cargo contiene «senior»"}
+    assert api.posts == [] and api.added == []
+
+    def blocked(job_id):
+        raise discover.BlockedError("LinkedIn frenó las peticiones (HTTP 429).")
+
+    monkeypatch.setattr(discover, "offer", blocked)  # si LinkedIn frena al bot, la app lo intenta con el enlace
+    api = FakeApi()
+    assert cli._handle_post(api, config, post, "") == {"estado": "bandeja", "apps": [5]}
+    assert api.posts == [("/vacancies", {"url": "https://www.linkedin.com/jobs/view/4312345678/", "prepare": False})]
 
 
 @pytest.mark.parametrize("post, expected", [
@@ -438,3 +458,17 @@ def test_search_never_waits_on_a_response_that_does_not_end(chromium, monkeypatc
         stop.set()
         server.shutdown()
     assert ids == ["7531529635902148608"]  # la terminada; la que no termina ni se lee ni detiene la búsqueda
+
+
+def test_the_public_linkedin_offer_brings_title_company_and_place(monkeypatch):
+    from runner import discover
+
+    page = ('<h2 class="top-card-layout__title topcard__title">Desarrollador/a de software</h2>'
+            '<a class="topcard__org-name-link topcard__flavor--black-link" href="#">\n  Tigo Uruguay\n</a>'
+            '<span class="topcard__flavor topcard__flavor--bullet">Montevideo, Uruguay</span>'
+            '<div class="show-more-less-html__markup">Estamos buscando<br>Desarrollador/a de Software</div>')
+    monkeypatch.setattr(discover, "fetch", lambda url: page)
+    card, text = discover.offer("4496038287")
+    assert (card.job_id, card.title, card.company, card.place) == ("4496038287", "Desarrollador/a de software", "Tigo Uruguay",
+                                                                   "Montevideo, Uruguay")
+    assert text == "Estamos buscando\nDesarrollador/a de Software"
