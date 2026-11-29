@@ -153,3 +153,23 @@ def test_manual_applications_are_listed_and_marked_done(files, tmp_path, monkeyp
     assert telegram.manual_items() == []
     text = telegram.manual_message(sent[0])
     assert "compatibilidad 70" in text and "jobs.bold.co" in text and "/hecha" in text
+
+
+def test_the_round_settles_manuals_the_app_already_resolved(files, tmp_path):
+    # 2026-11-29: /manuales tenía 25, entre ellas la de Unisys que el bot ya había enviado y una descartada por inglés.
+    unisys = "https://unisys.wd5.myworkdayjobs.com/External/job/Rionegro/Agente_REQ572465"
+    items = [{"id": "a", "url": unisys, "titulo": "Agente de Soporte", "empresa": "Unisys"},  # el bot la envió (lote)
+             {"id": "b", "url": "https://x.co/2", "titulo": "Bilingüe", "empresa": "Unisys", "app": 12},  # descartada
+             {"id": "c", "url": "https://x.co/3", "titulo": "SDET", "empresa": "Clara", "app": 13},  # sigue pendiente
+             {"id": "d", "url": "https://x.co/4", "titulo": "Post", "empresa": "AURA"}]  # sin postulación conocida
+    telegram.MANUAL_FILE.write_text(json.dumps(items), encoding="utf-8")
+    state = State(tmp_path / "e.json")
+    state.data["vigiladas"] = {"Unisys:REQ572465": {"url": unisys + "/", "app": 11}}
+
+    class Api:
+        def get(self, path):
+            return {"status": {"/applications/11": "postulada", "/applications/12": "descartada"}.get(path, "cv_generado")}
+
+    assert cli._settle_manuals(Api(), state) == 2
+    assert [i["id"] for i in telegram.manual_items()] == ["c", "d"]
+    assert cli._settle_manuals(Api(), state) == 0  # ya no están
