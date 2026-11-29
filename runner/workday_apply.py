@@ -36,7 +36,9 @@ DONE = re.compile(r"(application|solicitud) (was |has been |ha sido )?(submitted
 GONE = re.compile(r"no existe|doesn.t exist|does not exist|no longer|ya no (est[aá]|se encuentra) disponible|not available", re.I)
 # «Solicitar», o «Continuar con solicitud» si hay un borrador (el ensayo del estudio dejó uno en Unisys).
 START = "[data-automation-id=adventureButton], [data-automation-id=continueButton]"
-ALREADY = re.compile(r"already applied|ya (te has postulado|has enviado|se ha postulado|ha solicitado)|you've applied", re.I)
+# La oferta ya enviada dice «Solicitó este puesto el 28 de noviembre de 2026» (Unisys, primer envío real, 2026-11-29).
+ALREADY = re.compile(r"already applied|ya (te has postulado|has enviado|se ha postulado|ha solicitado)|you've applied|"
+                     r"solicit[oó] este puesto|you applied for this", re.I)
 DECLINE = ("not wish", "decline", "prefer not", "prefiero no", "no deseo", "no quiero", "don't wish", "do not wish")
 _YEAR_DEGREES = (  # del título del perfil a las opciones de Workday (en el orden en que se prueban)
     (re.compile(r"maestr|mag[ií]ster|master|mba"), ("master", "maestr", "magister")),
@@ -626,4 +628,8 @@ def apply(page, offer_url: str, cv_pdf: Path, answerer: Answerer, *, submit: boo
         if DONE.search(text) or ALREADY.search(text):
             return ApplyResult("enviada", "Confirmada por Workday")
     errors = _errors(page)
+    if not errors:  # el primer envío real no mostró un aviso conocido: la oferta dice si quedó solicitada
+        page.goto(offer_url, wait_until="domcontentloaded")
+        if _offer_state(page) == "postulada":
+            return ApplyResult("enviada", "Confirmada en la oferta («Solicitó este puesto»)")
     return ApplyResult("error", "Workday no confirmó el envío" + (": " + "; ".join(errors)[:300] if errors else ": revísalo tú"))

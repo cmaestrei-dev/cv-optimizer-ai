@@ -32,6 +32,8 @@ PROFILE = {
 }
 PERSON = wd.Person("Camilo Andres", "Maestre", "Iglesias", "Cr 83B, barrio Los Alpes", "Cartagena", "+57 300 000 0000",
                    "https://www.linkedin.com/in/camilo", "https://github.com/camilo", "A2")
+APPLIED = ('<header><button id="accountSettingsButton">camilo@example.com</button></header><div data-automation-id="jobPostingPage">'
+           "<h2>Agente de soporte</h2><p>Solicitó este puesto el 28 de noviembre de 2026. Consulta de solicitud</p></div>")
 BANK = {"legally eligible to work": "Sí", "previously worked for our company": "No", "gender|genero": "Masculino (Male, hombre)"}
 
 
@@ -54,6 +56,8 @@ class FakeWorkday:
         if request.method == "POST":
             self.posts.append(json.loads(request.post_data))
             return route.fulfill(status=200, body="{}")
+        if self.posts and "/job/" in request.url:  # la oferta ya enviada, como la muestra Workday
+            return route.fulfill(status=200, content_type="text/html; charset=utf-8", body=APPLIED)
         return route.fulfill(status=200, content_type="text/html; charset=utf-8", body=PAGE)
 
 
@@ -213,4 +217,16 @@ def test_a_review_without_the_phone_is_never_sent(chromium):
     assert wd._review_problems(page, wait=1) == ["Teléfono"]
     page.set_content('<div data-automation-id="applyFlowPage"><h3>Teléfono</h3><p>+573000000000 (Mobile)</p></div>')
     assert wd._review_problems(page, wait=1) == []
+    page.close()
+
+
+def test_without_a_known_notice_the_offer_confirms_the_send(chromium, tmp_path):
+    # Primer envío real (Unisys, 2026-11-29): tras «Enviar» no salió un aviso conocido; la oferta sí decía «Solicitó
+    # este puesto el …» y el bot la dio por error (había que registrarla a mano). Una oferta así tampoco es «cerrada».
+    result, fake = run(chromium, tmp_path, offer=OFFER + "&silencio=1")
+    assert result.status == "enviada" and "Solicitó" in result.detail and len(fake.posts) == 1
+    page = chromium.new_page()
+    page.route("**/*", lambda route, request: route.abort())
+    page.set_content(APPLIED)
+    assert wd._offer_state(page) == "postulada"
     page.close()
