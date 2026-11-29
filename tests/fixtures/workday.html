@@ -74,7 +74,12 @@ function render() {
       + input('address--addressLine1', 'Línea de dirección 1', true)
       + input('address--city', 'Ciudad', false, 'Cartagena')
       + listButton('phoneNumber--phoneType', 'Tipo de dispositivo telefónico', state.phoneType, ['Landline', 'Mobile'], v => state.phoneType = v)
-      + input('phoneNumber--phoneNumber', 'Número de teléfono', true, '+57 300 000 0000');
+      + '<div id="phone-slot"></div>';
+    // al entrar en «Mi información», Workday dibuja el teléfono después del resto
+    setTimeout(() => { const slot = document.getElementById('phone-slot'); if (!slot) return;
+      slot.innerHTML = input('phoneNumber--phoneNumber', 'Número de teléfono', true, state.fields['phoneNumber--phoneNumber'] || '+57 300 000 0000');
+      const ph = document.getElementById('phoneNumber--phoneNumber'); ph.addEventListener('keydown', () => { state.phoneTyped = true; }); },
+      state.shown === 1 ? 0 : 2500);
   } else if (state.step === 2 && params.get('borrador') === '1' && state.shown !== 2 && !state.waiting) {
     // con un borrador de muchos bloques, Workday tarda en dibujar «Mi experiencia»
     state.waiting = true; setTimeout(() => { state.waiting = false; state.shown = 2; render(); restore(); }, 3000);
@@ -148,7 +153,6 @@ function wire() {
   });
   const aw = document.getElementById('add-work'); if (aw) aw.onclick = () => { snapshot(); state.work.push(nextWork++); render(); restore(); };
   const ae = document.getElementById('add-edu'); if (ae) ae.onclick = () => { snapshot(); state.edu.push({n: nextEdu++, school: ''}); render(); restore(); };
-  const ph = document.getElementById('phoneNumber--phoneNumber'); if (ph) ph.addEventListener('keydown', () => { state.phoneTyped = true; });
   const af = document.getElementById('autofill-file'); if (af) af.onchange = e => { state.resume = e.target.files[0].name; };
   const rf = document.getElementById('resume-file'); if (rf) rf.onchange = e => { state.resume = e.target.files[0].name; render(); restore(); };
   const df = document.querySelector('[data-automation-id=delete-file]'); if (df) df.onclick = () => { state.resume = ''; snapshot(); render(); restore(); };

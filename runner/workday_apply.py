@@ -253,18 +253,25 @@ def _drop_empty(page, kind: str, key: str) -> None:
             time.sleep(0.8)
 
 
-def _wait_sections(page, seconds: float = 25) -> None:
-    """Espera a que «Mi experiencia» termine de dibujarse: con un borrador de muchos bloques tarda, y el bot no veía
-    qué borrar y sumaba otra copia de la experiencia en cada ensayo (llegaron a 14, lote real del 2026-11-29)."""
+def _wait_stable(page, seconds: float = 20) -> None:
+    """Espera a que el paso deje de dibujarse: Workday lo carga por partes y el bot llenaba antes de que existiera el
+    teléfono (la revisión decía «Sin respuesta», 2026-11-29)."""
     deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline and not page.locator("[data-automation-id=add-button]").count():
-        time.sleep(0.5)
     last, stable = -1, 0
     while time.monotonic() < deadline and stable < 2:
         count = page.locator(f"{FLOW} [id]").count()
         stable = stable + 1 if count == last else 0
         last = count
         time.sleep(1)
+
+
+def _wait_sections(page, seconds: float = 25) -> None:
+    """Espera a que «Mi experiencia» termine de dibujarse: con un borrador de muchos bloques tarda, y el bot no veía
+    qué borrar y sumaba otra copia de la experiencia en cada ensayo (llegaron a 14, lote real del 2026-11-29)."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline and not page.locator("[data-automation-id=add-button]").count():
+        time.sleep(0.5)
+    _wait_stable(page, max(deadline - time.monotonic(), 1))
 
 
 def _remove_all(page, prefix: str) -> None:
@@ -332,6 +339,11 @@ def _degree_options(title: str) -> tuple[str, ...]:
 
 def _my_information(page, person: Person, source: list[str]) -> list[str]:
     missing = []
+    for _ in range(30):  # el teléfono es lo último que aparece
+        if page.locator("[id='phoneNumber--phoneNumber']").count():
+            break
+        time.sleep(0.5)
+    _wait_stable(page)
     fields = {f["id"]: f for f in page.evaluate(_FIELDS)}
     if ("source--source" in fields and not _prompt_selected(page, "source--source")
             and not _prompt(page, "source--source", source)):
@@ -342,7 +354,9 @@ def _my_information(page, person: Person, source: list[str]) -> list[str]:
         if fid in fields:
             _fill(page, fid, value)
     phone = page.locator("[id='phoneNumber--phoneNumber']")
-    if phone.count() and person.phone:
+    if not phone.count():
+        missing.append("Número de teléfono (no apareció)")
+    elif person.phone:
         # Workday guarda el teléfono solo si se escribe con el teclado y se sale del campo: con `fill` el campo lo mostraba
         # y la revisión decía «Sin respuesta» (ensayos en Unisys, 2026-11-29)
         phone.click()
