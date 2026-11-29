@@ -83,21 +83,36 @@ def split_legal_name(full: str) -> tuple[str, str, str]:
     return (words[0], words[1], "") if len(words) == 2 else (full, "", "")
 
 
+def _href(page) -> str:
+    """La dirección que tiene la página ahora mismo (la de Playwright puede ir atrasada en una navegación interna)."""
+    try:
+        return page.evaluate("() => location.href")
+    except Exception:  # noqa: BLE001 — en plena navegación: la que sepa Playwright
+        return page.url
+
+
 def logged_in(page) -> bool:
     """Con sesión: la página del candidato o el botón de la cuenta (en Unisys es el id `accountSettingsButton`, no un
     `data-automation-id`; el primer lote real no lo veía, 2026-11-28)."""
-    if "/login" in page.url:
+    href = _href(page)
+    if "/login" in href:
         return False
     # «/userHome» (la página del candidato) solo se abre tras entrar; la cabecera tarda en cambiar «Conectar» por la
     # cuenta (el tercer lote real se rindió ya dentro, con «Conectar» aún visible).
-    return "/userHome" in page.url or bool(page.locator(
+    return "/userHome" in href or bool(page.locator(
         "#accountSettingsButton, [data-automation-id=accountSettingsButton], [data-automation-id=utilityButtonAccountSettings]").count())
 
 
 def wait_login(page, url: str, *, minutes: int = 15, poll: float = 3) -> bool:
     """Abre el inicio de sesión y espera a que la persona entre en la ventana del bot. Cada minuto dice en qué página
     está (en la pestaña que vigila) para saber, si no detecta la sesión, qué ve."""
-    page.goto(url, wait_until="domcontentloaded")
+    # Si la sesión sigue viva (el navegador del bot la conserva un rato), la página del candidato abre sin pedir nada.
+    page.goto(url.replace("/login", "/userHome"), wait_until="domcontentloaded")
+    time.sleep(4)
+    if logged_in(page):
+        return True
+    if "/login" not in _href(page):
+        page.goto(url, wait_until="domcontentloaded")
     deadline = time.monotonic() + minutes * 60
     last_note = time.monotonic()
     while time.monotonic() < deadline:
@@ -106,11 +121,13 @@ def wait_login(page, url: str, *, minutes: int = 15, poll: float = 3) -> bool:
         if time.monotonic() - last_note >= 60:
             last_note = time.monotonic()
             pages = len(page.context.pages)
-            print(f"    (esperando en {page.url.split('?')[0][-60:]}" + (f"; hay {pages} pestañas: entra en la primera" if pages > 1 else "")
+            print(f"    (esperando en {_href(page).split('?')[0][-60:]}" + (f"; hay {pages} pestañas: entra en la primera" if pages > 1 else "")
                   + ")", flush=True)
         time.sleep(poll)
+    if logged_in(page):  # entró justo al final (el cuarto lote real llegó a «/userHome» en el último minuto)
+        return True
     signin = page.locator("[data-automation-id=utilityButtonSignIn]").count()
-    print(f"    Al rendirme estaba en {page.url.split('?')[0][-70:]}; «Conectar» visible: {'sí' if signin else 'no'}.", flush=True)
+    print(f"    Al rendirme estaba en {_href(page).split('?')[0][-70:]}; «Conectar» visible: {'sí' if signin else 'no'}.", flush=True)
     return False
 
 
