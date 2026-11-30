@@ -112,16 +112,23 @@ def logged_in(page) -> bool:
         "#accountSettingsButton, [data-automation-id=accountSettingsButton], [data-automation-id=utilityButtonAccountSettings]").count())
 
 
-def wait_login(page, url: str, *, minutes: int = 15, poll: float = 3) -> bool:
-    """Abre el inicio de sesión y espera a que la persona entre en la ventana del bot. Cada minuto dice en qué página
-    está (en la pestaña que vigila) para saber, si no detecta la sesión, qué ve."""
-    # Si la sesión sigue viva (el navegador del bot la conserva un rato), la página del candidato abre sin pedir nada.
+def open_login(page, url: str) -> bool:
+    """Abre la página del candidato si la sesión sigue viva (el navegador del bot la conserva un rato) o, si no, el inicio
+    de sesión. True si ya hay sesión."""
     page.goto(url.replace("/login", "/userHome"), wait_until="domcontentloaded")
     time.sleep(4)
     if logged_in(page):
         return True
     if "/login" not in _href(page):
         page.goto(url, wait_until="domcontentloaded")
+    return False
+
+
+def wait_login(page, url: str, *, minutes: int = 15, poll: float = 3) -> bool:
+    """Abre el inicio de sesión y espera a que la persona entre en la ventana del bot. Cada minuto dice en qué página
+    está (en la pestaña que vigila) para saber, si no detecta la sesión, qué ve."""
+    if open_login(page, url):
+        return True
     deadline = time.monotonic() + minutes * 60
     last_note = time.monotonic()
     while time.monotonic() < deadline:

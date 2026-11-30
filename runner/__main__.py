@@ -1701,37 +1701,10 @@ def _workday_person(conf: cfg.Config, profile: dict):
                      contact.get("github_url", ""), answers.bank_answer("nivel de ingles", conf.answers) or "")
 
 
-def cmd_lote(args) -> int:
-    """Postula a las ofertas preparadas de un portal de empresa (SuccessFactors, Workday) con la sesión que abre la
-    persona: ella entra en la ventana del bot (contraseña y captcha) y el bot postula enseguida a todas, cada una con
-    su CV."""
-    from playwright.sync_api import sync_playwright
-
-    from runner import browser, telegram, watch
-    from runner import successfactors_apply as sf
-
-    conf = cfg.load()
-    api = Api(conf.api, conf.token)
-    site = next((s for s in watch.load_sites() if s.name.lower() == args.sitio.lower()), None)
-    if site is None or not site.apply:
-        print(f"No hay un [[vigilar]] «{args.sitio}» con postular = true en la configuración.")
-        return 2
-    submit = conf.mode == "auto" and not args.prueba
-    if site.portal in watch.AUTO_APPLY:  # sin cuenta: el bot postula solo (también en cada vuelta)
-        state = State(cfg.DATA_DIR / "estado.json")
-        sent = _auto_apply_watched(api, conf, state, [site], submit=submit, limit=args.max or 50)
-        print(f"\n{site.name}: {sent} enviada(s).")
-        return 0
-    workday = site.portal == "workday"
-    if submit and not site.signature and not workday:
-        print(f"Falta «firma» en el [[vigilar]] de {site.name}: el nombre completo con el que aceptas la declaración.")
-        return 2
-    state = State(cfg.DATA_DIR / "estado.json")
-    pending = _batch_pending(state, site)[: args.max or None]
-    if not pending:
-        print(f"No hay ofertas de {site.name} pendientes.")
-        return 0
-    for _key, rec in pending:  # las preparadas antes de este modo no guardaban su CV
+def _batch_ready(api: Api, state: State, site, limit: int = 0) -> list[tuple[str, dict]]:
+    """Las ofertas preparadas de un portal de empresa, cada una con su CV (las de antes de este modo no lo guardaban)."""
+    pending = _batch_pending(state, site)[: limit or None]
+    for _key, rec in pending:
         if rec.get("cv") and Path(rec["cv"]).is_file() and rec.get("cv_id"):
             continue
         try:
@@ -1742,7 +1715,175 @@ def cmd_lote(args) -> int:
         except ApiError as e:
             print(f"  {rec.get('cargo', '')}: sin CV ({e.detail})")
     state.save()
-    pending = [(k, r) for k, r in pending if r.get("cv")]
+    return [(k, r) for k, r in pending if r.get("cv")]
+
+
+def _batch_apply(api: Api, conf: cfg.Config, state: State, site, page, pending: list[tuple[str, dict]], *,
+                 submit: bool) -> list[tuple[str, str]]:
+    """Postula, con la sesión ya abierta en `page`, a las ofertas preparadas de un portal (SuccessFactors o Workday).
+    Devuelve (cargo, resultado) de cada una."""
+    from runner import successfactors_apply as sf
+
+    workday = site.portal == "workday"
+    if workday:
+        from runner import workday_apply as wd
+
+        profile = api.get("/profile") or {}
+        person = _workday_person(conf, profile)
+    results = []
+    for key, rec in pending:
+        print(f"\n· {rec.get('cargo', '')}  (compatibilidad {rec.get('puntaje')})")
+        answerer = _answerer(api, conf, rec["app"], units=True)
+        if workday:
+            shot = cfg.DATA_DIR / "capturas" / f"workday_{site.name.lower()}_{key.split(':')[-1]}.png"
+            try:
+                result = wd.apply(page, rec["url"], Path(rec["cv"]), answerer, submit=submit, profile=profile,
+                                  person=person, overrides={**conf.answers, **_offer_answers(site.answers, rec)},
+                                  source=WORKDAY_SOURCE, shot=None if submit else shot)
+            except Exception as e:  # noqa: BLE001 — una oferta rara no tumba el lote
+                from runner.linkedin import ApplyResult
+
+                result = ApplyResult("error", f"Falló al llenar el formulario: {str(e)[:150]}")
+            if result.follow_up:  # p. ej. un formulario solo para humanos: la persona la envía
+                _hand_over(api, rec, site.name, result.follow_up, result.answers)
+        else:
+            result = sf.apply(page, rec["url"], Path(rec["cv"]), answerer, submit=submit, full_name=site.signature,
+                              overrides=_offer_answers(site.answers, rec), login_url=site.login_url)
+        print(f"  → {result.status}{': ' + result.detail if result.detail else ''}")
+        if result.unanswered:
+            print("    Sin respuesta:", "; ".join(result.unanswered[:4]))
+        if workday and result.status == "revisada":
+            print(f"    Captura de la revisión (lo que se habría enviado): {shot}")
+        results.append((rec.get("cargo", ""), result.status))
+        if result.status == "enviada":
+            try:
+                api.post(f"/applications/{rec['app']}/sent", {"cv_id": rec["cv_id"], "platform": "Página de la empresa"})
+            except ApiError as e:
+                print(f"    Enviada en {site.name}, pero la app no la registró: {e.detail}")
+        if result.status in ("enviada", "ya_postulada", "saltada"):
+            rec["estado"] = result.status
+            if result.unanswered:
+                rec["preguntas"] = result.unanswered[:6]
+        state.save()
+        if result.status == "sin_sesion":
+            print("La sesión venció: corre el lote otra vez y entra.")
+            break
+    return results
+
+
+def _lote_workday(api: Api, conf: cfg.Config, sites, *, submit: bool, limit: int = 0, minutes: int = 30) -> int:
+    """Varias empresas de Workday a la vez (pedido del dueño, 2026-11-30): una pestaña de inicio de sesión por empresa
+    en la ventana del bot; la persona entra en cada una (o pide su contraseña con «¿Ha olvidado su contraseña?») y el
+    bot postula en cada empresa apenas ve su sesión. Nunca escribe ni guarda contraseñas."""
+    import time
+
+    from playwright.sync_api import sync_playwright
+
+    from runner import browser, telegram
+    from runner import workday_apply as wd
+
+    state = State(cfg.DATA_DIR / "estado.json")
+    batches = [(site, ready) for site in sites if (ready := _batch_ready(api, state, site, limit))]
+    if not batches:
+        print("No hay ofertas de Workday pendientes.")
+        return 0
+    print(("Modo AUTOMÁTICO: se envían." if submit else "Modo PRUEBA: se llena todo y no se envía.")
+          + f" {sum(len(r) for _, r in batches)} oferta(s) en {len(batches)} empresa(s):")
+    for site, ready in batches:
+        for _key, rec in ready:
+            print(f"  · {site.name}: {rec.get('puntaje')}  {rec.get('cargo', '')}")
+    results: list[tuple[str, str, str]] = []
+    with sync_playwright() as p:
+        try:
+            context = browser.open_context(p)
+        except browser.BrowserUnavailableError as e:
+            print(e)
+            return 1
+        try:
+            waiting = []
+            for n, (site, ready) in enumerate(batches):
+                tab = context.pages[0] if n == 0 and context.pages else context.new_page()
+                tab.set_default_timeout(60_000)
+                wd.open_login(tab, site.login_url)
+                waiting.append((site, ready, tab))
+            print(f"\nEn la ventana del bot hay una pestaña por empresa ({', '.join(s.name for s, _, _ in waiting)}). "
+                  "Entra en cada una con tu correo y tu contraseña. Si no tienes contraseña (creaste la cuenta con Google), "
+                  "pulsa «¿Ha olvidado su contraseña?», abre el correo de Workday donde quieras, pon la contraseña nueva y "
+                  f"entra con ella en la pestaña. Postulo en cada empresa apenas entres; tienes {minutes} minutos.")
+            deadline, last_note = time.monotonic() + minutes * 60, time.monotonic()
+            while waiting and time.monotonic() < deadline:
+                inside = next((w for w in waiting if wd.logged_in(w[2])), None)
+                if inside is None:
+                    if time.monotonic() - last_note >= 60:
+                        last_note = time.monotonic()
+                        print(f"    (esperando que entres en: {', '.join(s.name for s, _, _ in waiting)})", flush=True)
+                    time.sleep(3)
+                    continue
+                waiting.remove(inside)
+                site, ready, tab = inside
+                print(f"\n== {site.name}: sesión abierta; {len(ready)} oferta(s).", flush=True)
+                started = time.monotonic()
+                results += [(site.name, cargo, status) for cargo, status in
+                            _batch_apply(api, conf, state, site, tab, ready, submit=submit)]
+                deadline += time.monotonic() - started  # postular no gasta el tiempo para entrar en las demás
+            for site, _ready, _tab in waiting:
+                print(f"{site.name}: no entraste a tiempo; ahí no se postuló nada.")
+        finally:
+            state.save()
+            context.close()
+    sent = sum(1 for *_, status in results if status == "enviada")
+    summary = f"Lote de Workday: {sent} enviada(s) de {len(results)}." + "".join(
+        f"\n· {name}: {cargo[:55]}: {status}" for name, cargo, status in results)
+    print("\n" + summary)
+    if submit:
+        telegram.notify(summary)
+    return 0
+
+
+def cmd_lote(args) -> int:
+    """Postula a las ofertas preparadas de un portal de empresa (SuccessFactors, Workday) con la sesión que abre la
+    persona: ella entra en la ventana del bot (contraseña y captcha) y el bot postula enseguida a todas, cada una con
+    su CV. Varias empresas de Workday a la vez: `lote accenture dxc kyndryl` o `lote workday` (todas)."""
+    from playwright.sync_api import sync_playwright
+
+    from runner import browser, telegram, watch
+    from runner import successfactors_apply as sf
+
+    conf = cfg.load()
+    api = Api(conf.api, conf.token)
+    submit = conf.mode == "auto" and not args.prueba
+    names = [n.lower() for n in (args.sitio if isinstance(args.sitio, list) else [args.sitio])]
+    available = [s for s in watch.load_sites() if s.apply]
+    if names == ["workday"]:
+        sites = [s for s in available if s.portal == "workday"]
+    else:
+        sites = [s for name in names for s in available if s.name.lower() == name]
+        if missing := [n for n in names if n not in {s.name.lower() for s in sites}]:
+            print(f"No hay un [[vigilar]] con postular = true para: {', '.join(missing)}.")
+            return 2
+    if not sites:
+        print("No hay empresas de Workday con postular = true en la configuración.")
+        return 2
+    if len(sites) > 1 or names == ["workday"]:
+        if other := [s.name for s in sites if s.portal != "workday"]:
+            print(f"Varias empresas a la vez solo en Workday ({', '.join(other)} no lo es): corre su lote aparte.")
+            return 2
+        return _lote_workday(api, conf, sites, submit=submit, limit=args.max)
+    site = sites[0]
+    if site.portal in watch.AUTO_APPLY:  # sin cuenta: el bot postula solo (también en cada vuelta)
+        state = State(cfg.DATA_DIR / "estado.json")
+        sent = _auto_apply_watched(api, conf, state, [site], submit=submit, limit=args.max or 50)
+        print(f"\n{site.name}: {sent} enviada(s).")
+        return 0
+    workday = site.portal == "workday"
+    if submit and not site.signature and not workday:
+        print(f"Falta «firma» en el [[vigilar]] de {site.name}: el nombre completo con el que aceptas la declaración.")
+        return 2
+    state = State(cfg.DATA_DIR / "estado.json")
+    pending = _batch_ready(api, state, site, args.max)
+    if not pending:
+        print(f"No hay ofertas de {site.name} pendientes.")
+        return 0
     print(("Modo AUTOMÁTICO: se envían." if submit else "Modo PRUEBA: se llena todo y no se envía.")
           + f" {len(pending)} oferta(s) de {site.name}:")
     for _key, rec in pending:
@@ -1765,49 +1906,10 @@ def cmd_lote(args) -> int:
                 if not wd.wait_login(page, site.login_url):
                     print("No entraste en 15 minutos: no se postuló nada.")
                     return 1
-                profile = api.get("/profile") or {}
-                person = _workday_person(conf, profile)
             elif not sf.wait_login(page, site.login_url):
                 print("No entraste en 15 minutos: no se postuló nada.")
                 return 1
-            for _key, rec in pending:
-                print(f"\n· {rec.get('cargo', '')}  (compatibilidad {rec.get('puntaje')})")
-                answerer = _answerer(api, conf, rec["app"], units=True)
-                if workday:
-                    req = _key.split(":")[-1]
-                    shot = cfg.DATA_DIR / "capturas" / f"workday_{site.name.lower()}_{req}.png"
-                    try:
-                        result = wd.apply(page, rec["url"], Path(rec["cv"]), answerer, submit=submit, profile=profile,
-                                          person=person, overrides={**conf.answers, **_offer_answers(site.answers, rec)},
-                                          source=WORKDAY_SOURCE, shot=None if submit else shot)
-                    except Exception as e:  # noqa: BLE001 — una oferta rara no tumba el lote
-                        from runner.linkedin import ApplyResult
-
-                        result = ApplyResult("error", f"Falló al llenar el formulario: {str(e)[:150]}")
-                    if result.follow_up:  # p. ej. un formulario solo para humanos: la persona la envía
-                        _hand_over(api, rec, site.name, result.follow_up, result.answers)
-                else:
-                    result = sf.apply(page, rec["url"], Path(rec["cv"]), answerer, submit=submit, full_name=site.signature,
-                                      overrides=_offer_answers(site.answers, rec), login_url=site.login_url)
-                print(f"  → {result.status}{': ' + result.detail if result.detail else ''}")
-                if result.unanswered:
-                    print("    Sin respuesta:", "; ".join(result.unanswered[:4]))
-                if workday and result.status == "revisada":
-                    print(f"    Captura de la revisión (lo que se habría enviado): {shot}")
-                results.append((rec.get("cargo", ""), result.status))
-                if result.status == "enviada":
-                    try:
-                        api.post(f"/applications/{rec['app']}/sent", {"cv_id": rec["cv_id"], "platform": "Página de la empresa"})
-                    except ApiError as e:
-                        print(f"    Enviada en {site.name}, pero la app no la registró: {e.detail}")
-                if result.status in ("enviada", "ya_postulada", "saltada"):
-                    rec["estado"] = result.status
-                    if result.unanswered:
-                        rec["preguntas"] = result.unanswered[:6]
-                state.save()
-                if result.status == "sin_sesion":
-                    print("La sesión venció: corre el lote otra vez y entra.")
-                    break
+            results = _batch_apply(api, conf, state, site, page, pending, submit=submit)
             # Subir el CV en el formulario también lo cambia en el perfil (aunque no se envíe): se deja el general.
             if not workday and general and any(s in ("enviada", "revisada") for _, s in results):
                 shot = cfg.DATA_DIR / "capturas" / f"{site.name.lower()}_perfil.png"
@@ -1943,7 +2045,8 @@ def main(argv: list[str] | None = None) -> int:
     buscar.add_argument("--portal", choices=list(cfg.PORTALS), help="solo este portal")
     buscar.set_defaults(fn=cmd_buscar)
     lote = sub.add_parser("lote", help="postular a las ofertas preparadas de un portal de empresa (entras tú; el bot postula)")
-    lote.add_argument("sitio", help="el «nombre» del [[vigilar]] (p. ej. bancolombia)")
+    lote.add_argument("sitio", nargs="+", help="el «nombre» del [[vigilar]] (p. ej. bancolombia); varias de Workday a la "
+                                               "vez, o «workday» para todas")
     lote.add_argument("--prueba", action="store_true", help="llenar todo sin pulsar «Aplicar»")
     lote.add_argument("--max", type=int, default=0, help="como mucho N ofertas")
     lote.set_defaults(fn=cmd_lote)
