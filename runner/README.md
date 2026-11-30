@@ -336,7 +336,10 @@ preguntas del puesto y las autorizaciones obligatorias (p. ej. el contacto por W
 **Workday** (Accenture, DXC, Kyndryl, Unisys…), con tu cuenta en cada empresa: crea la cuenta con correo y contraseña
 (si la creaste con Google, ponle contraseña con «¿Ha olvidado su contraseña?»), pon `postular = true` en su `[[vigilar]]`
 y corre `python -m runner lote unisys` (o `--prueba` para llenar todo sin enviar y guardar la captura de la revisión en
-`capturas/`). Entras tú en la ventana del bot (tienes
+`capturas/`). Varias empresas en una sola sentada: `python -m runner lote accenture dxc kyndryl` (o `lote workday`,
+todas): se abre una pestaña de inicio de sesión por empresa; entras en cada una (si no tienes contraseña, «¿Ha olvidado
+su contraseña?» y el correo de Workday) y el bot postula en cada empresa apenas ve tu sesión. El bot nunca escribe ni
+guarda tus contraseñas. Entras tú en la ventana del bot (tienes
 15 minutos; si la sesión de antes sigue viva, no te la pide) y él postula a lo preparado: sube el CV de la vacante, llena «Mi experiencia» con tu perfil de la app (el autocompletado de
 Workday lo lee mal), responde las preguntas con tu banco y la app, y acepta el aviso de privacidad.
 **Greenhouse** (Clara, Cobre) y **Ashby** (Addi) también, sin cuenta (2026-11-28): con `postular = true` el bot llena tu

@@ -230,3 +230,74 @@ def test_without_a_known_notice_the_offer_confirms_the_send(chromium, tmp_path):
     page.set_content(APPLIED)
     assert wd._offer_state(page) == "postulada"
     page.close()
+
+
+def _site(name, portal="workday"):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(name=name, portal=portal, apply=True, login_url=f"https://{name.lower()}.wd1.myworkdayjobs.com/es/X/login",
+                           answers={}, signature="")
+
+
+def test_batch_takes_several_workday_companies_or_all_of_them(monkeypatch):
+    # Pedido del dueño (2026-11-30): Accenture, DXC y Kyndryl en una sola sentada, una pestaña por empresa.
+    from runner import __main__ as cli
+    from runner import config as cfg
+    from runner import watch
+
+    sites = [_site("Accenture"), _site("DXC"), _site("Kyndryl"), _site("Bancolombia", "successfactors")]
+    monkeypatch.setattr(watch, "load_sites", lambda: sites)
+    monkeypatch.setattr(cfg, "load", lambda: cfg.Config(api="http://127.0.0.1:9", token="t", mode="auto"))
+    calls = []
+    monkeypatch.setattr(cli, "_lote_workday", lambda api, conf, chosen, **kw: calls.append(([s.name for s in chosen], kw)) or 0)
+    assert cli.main(["lote", "accenture", "dxc", "--prueba"]) == 0
+    assert cli.main(["lote", "workday"]) == 0
+    assert calls == [(["Accenture", "DXC"], {"submit": False, "limit": 0}), (["Accenture", "DXC", "Kyndryl"], {"submit": True, "limit": 0})]
+    assert cli.main(["lote", "accenture", "bancolombia"]) == 2  # varias a la vez, solo de Workday
+    assert cli.main(["lote", "accenture", "nadie"]) == 2
+
+
+def test_each_company_is_applied_as_soon_as_its_tab_has_a_session(monkeypatch, tmp_path):
+    import contextlib
+    from types import SimpleNamespace
+
+    import playwright.sync_api
+
+    from runner import __main__ as cli
+    from runner import browser
+    from runner import config as cfg
+
+    monkeypatch.setattr(cfg, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(playwright.sync_api, "sync_playwright", lambda: contextlib.nullcontext(None))
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+
+    class Tab(SimpleNamespace):
+        def set_default_timeout(self, ms):
+            pass
+
+    first = Tab(site="")
+    context = SimpleNamespace(pages=[first], new_page=lambda: Tab(site=""), close=lambda: None)
+    monkeypatch.setattr(browser, "open_context", lambda p: context)
+    opened = []
+
+    def open_login(tab, url):
+        tab.site = url.split("//")[1].split(".")[0]
+        opened.append(tab.site)
+        return False
+
+    polls = {"accenture": 6, "dxc": 2, "kyndryl": 10 ** 9}  # DXC entra primero; en Kyndryl nunca entra
+
+    def logged_in(tab):
+        polls[tab.site] -= 1
+        return polls[tab.site] <= 0
+
+    monkeypatch.setattr(wd, "open_login", open_login)
+    monkeypatch.setattr(wd, "logged_in", logged_in)
+    monkeypatch.setattr(cli, "_batch_ready", lambda api, state, site, limit=0: [(f"{site.name}:REQ1", {"cargo": f"Cargo {site.name}"})])
+    applied = []
+    monkeypatch.setattr(cli, "_batch_apply", lambda api, conf, state, site, tab, ready, submit:
+                        applied.append((site.name, tab.site, submit)) or [(ready[0][1]["cargo"], "revisada")])
+    conf = cfg.Config(api="http://127.0.0.1:9", token="t")
+    assert cli._lote_workday(None, conf, [_site("Accenture"), _site("DXC"), _site("Kyndryl")], submit=False, minutes=0.05) == 0
+    assert opened == ["accenture", "dxc", "kyndryl"]  # una pestaña por empresa, la primera es la que ya estaba
+    assert applied == [("DXC", "dxc", False), ("Accenture", "accenture", False)]  # en el orden en que entró
