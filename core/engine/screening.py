@@ -94,6 +94,29 @@ def _answer_problems(question: str, answer: str) -> list[str]:
     return problems
 
 
+_AFFIRMATIVE = re.compile(r"^\W*(s[ií]|yes|claro|correcto)\b", re.I)
+_RELATION = re.compile(r"trabaj|proyecto|client|vincul|usad|utiliz|manej|conoc|experiencia|integr|"
+                       r"\b(work(ed|ing)?|used?|experience|familiar|knowledge|contract)", re.I)
+_NAME = re.compile(r"\b[A-ZÁÉÍÓÚÑ][\w&+.#-]*[\w+#]")
+_STARTS = re.compile(r"(?:^|[.?!¿¡:;]\s*)([A-ZÁÉÍÓÚÑ]\w*)")
+
+
+def _plain(text: str) -> str:
+    return text.lower().translate(str.maketrans("áéíóúü", "aeiouu"))
+
+
+def _yes_without_evidence(question: str, answer: str, profile_text: str) -> list[str]:
+    """Un «sí» a «¿has trabajado/usado X?» cuando X no está en el perfil. La verificación de cifras y habilidades no
+    tiene nada que mirar en un «sí» suelto: la IA respondió «Sí» a «¿has trabajado en algún proyecto con Accenture?»
+    sin que Accenture estuviera en el perfil (2026-11-30)."""
+    if not _AFFIRMATIVE.search(answer) or not _RELATION.search(question):
+        return []
+    starts = set(_STARTS.findall(question)) | {"I"}
+    names = [n for n in dict.fromkeys(_NAME.findall(question)) if n not in starts]
+    profile = _plain(profile_text)
+    return [f"«{n}» no está en el perfil: un «sí» sin respaldo" for n in names if _plain(n) not in profile]
+
+
 def _vacancy_text(vacancy: VacancyAnalysis | None) -> str:
     if not vacancy:
         return ""
@@ -140,6 +163,7 @@ def answer_screening(
     allowed = duration_numbers | {str(n) for n in range(0, max(max_years, 0) + 1)}
     allowed |= {str(n) for n in range(0, profile.total_experience_months() + 1)}
     source = f"{catalog} {durations} {_vacancy_text(vacancy)}"
+    profile_text = f"{catalog} {durations}"  # sin la vacante: que la vacante nombre a la empresa no respalda un «sí»
 
     def check(question: str, answer: str) -> list[str]:
         # En inglés solo se comprueban cifras y siglas (como al traducir un CV): las mayúsculas no dicen nada. Una sigla
@@ -169,7 +193,7 @@ def answer_screening(
     for item in items:
         if item.answer.strip():
             item = item.model_copy(update={"answer": tidy(item.answer, "", _language(item.question))})
-            if problems := check(item.question, item.answer):
+            if problems := check(item.question, item.answer) or _yes_without_evidence(item.question, item.answer, profile_text):
                 item = item.model_copy(update={
                     "needs_you": True,
                     "note": f"Revísala: incluye datos que no están en tu perfil ({'; '.join(problems)})",
