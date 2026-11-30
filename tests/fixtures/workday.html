@@ -121,17 +121,30 @@ function render() {
   wire();
 }
 function workBlock(w) {
-  return `<div class="block" id="block-${w}"><h4>Experiencia ${w}</h4><button type="button" class="del">Eliminar</button>`
+  // en Accenture el primer bloque (aquí el 30 del borrador) no se puede eliminar
+  const del = params.get('borrador') === '1' && w === 30 ? '' : '<button type="button" class="del">Eliminar</button>';
+  return `<div class="block" id="block-${w}"><h4>Experiencia ${w}</h4>${del}`
     + input(`workExperience-${w}--jobTitle`, 'Título de puesto', true) + input(`workExperience-${w}--companyName`, 'Empresa', true)
     + input(`workExperience-${w}--location`, 'Ubicación', false)
     + `<label for="workExperience-${w}--currentlyWorkHere">Actualmente trabajo aquí</label><input type="checkbox" id="workExperience-${w}--currentlyWorkHere">`
     + dateField(`workExperience-${w}--startDate`, true) + dateField(`workExperience-${w}--endDate`, true)
     + `<label for="workExperience-${w}--roleDescription">Descripción de rol</label><textarea id="workExperience-${w}--roleDescription"></textarea></div>`;
 }
+// Como Accenture (escuela=lista): el centro de estudios es un buscador y las titulaciones están en español
+const LISTA = params.get('escuela') === 'lista';
+const SCHOOLS = ['Universidad de Cartagena', 'Universidad de San Buenaventura Cartagena', 'Universidad Autónoma de Bucaramanga'];
+const DEGREES = LISTA
+  ? ['Ninguno', 'Otro', 'Educacion secundaria', 'Eduación técnica (colegio tecnico)/ FP Grado', 'Técnico universitario o Instituto técnico/ Diplomados',
+     'Curso o programa sin titulo', 'Universitario/Licenciado/Estudios Superiores/Grado universitario', 'Postgrado/Master']
+  : ['High School', 'Associate Level Degree', "Bachelor's", "Master's", 'Certificate'];
 function eduBlock(x) {
+  const school = LISTA
+    ? `<div data-automation-id="formField-school"><label for="education-${x.n}--school">Centro de estudios o universidad*</label>`
+      + `<input id="education-${x.n}--school" class="school-search" data-n="${x.n}">`
+      + (x.school ? `<div data-automation-id="selectedItemList"><div data-automation-id="selectedItem">${x.school}</div></div>` : '') + '</div>'
+    : input(`education-${x.n}--schoolName`, 'Centro de estudios o universidad', true, x.school);
   return `<div class="block" id="block-edu-${x.n}"><h4>Estudios ${x.n}</h4><button type="button" class="del">Eliminar</button>`
-    + input(`education-${x.n}--schoolName`, 'Centro de estudios o universidad', true, x.school)
-    + listButton(`education-${x.n}--degree`, 'Titulación', 'Seleccione un valor', ['High School', 'Associate Level Degree', "Bachelor's", "Master's", 'Certificate'], () => {})
+    + school + listButton(`education-${x.n}--degree`, 'Titulación', 'Seleccione un valor', DEGREES, () => {})
     + dateField(`education-${x.n}--firstYearAttended`, false) + dateField(`education-${x.n}--lastYearAttended`, false) + '</div>';
 }
 function snapshot() {
@@ -166,6 +179,16 @@ function wire() {
   const aw = document.getElementById('add-work'); if (aw) aw.onclick = () => { snapshot(); state.work.push(nextWork++); render(); restore(); };
   const ae = document.getElementById('add-edu'); if (ae) ae.onclick = () => { snapshot(); state.edu.push({n: nextEdu++, school: ''}); render(); restore(); };
   const af = document.getElementById('autofill-file'); if (af) af.onchange = e => { state.resume = e.target.files[0].name; };
+  document.querySelectorAll('.school-search').forEach(box => box.onkeydown = ev => {
+    if (ev.key !== 'Enter') return;
+    const plain = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const found = SCHOOLS.filter(n => plain(n).includes(plain(box.value)));
+    const pop = document.createElement('div'); pop.className = 'prompt';
+    pop.innerHTML = found.map(n => `<div data-automation-id="promptOption">${n}</div>`).join('');
+    pop.querySelectorAll('[data-automation-id=promptOption]').forEach(o => o.onclick = () => {
+      snapshot(); state.edu.find(x => String(x.n) === box.dataset.n).school = o.textContent; render(); restore(); });
+    box.after(pop);
+  });
   const rf = document.getElementById('resume-file'); if (rf) rf.onchange = e => { state.resume = e.target.files[0].name; render(); restore(); };
   const df = document.querySelector('[data-automation-id=delete-file]'); if (df) df.onclick = () => { state.resume = ''; snapshot(); render(); restore(); };
   document.querySelector('[data-automation-id=pageFooterNextButton]').onclick = next;
@@ -182,10 +205,11 @@ async function next() {
   if (state.step === 1 && document.getElementById('pw-no')) state.previousWorker = document.getElementById('pw-no').checked ? 'No' : (document.getElementById('pw-si').checked ? 'Sí' : '');
   if (state.step === 1 && (!state.source || !f['address--addressLine1'] || /^Seleccione/.test(state.phoneType)
       || !f['address--postalCode'] || !state.previousWorker)) return error('Faltan campos obligatorios');
-  if (state.step === 2 && (!state.work.length || state.edu.some(x => /^Seleccione/.test(f[`education-${x.n}--degree`] || 'Seleccione')) || !state.lang.read)) return error('Completa tu experiencia');
+  if (state.step === 2 && (!state.work.length || state.edu.some(x => /^Seleccione/.test(f[`education-${x.n}--degree`] || 'Seleccione')) || !state.lang.read
+      || (LISTA && state.edu.some(x => !x.school)))) return error('Completa tu experiencia');
   if (state.step === 4 && (!f['termsAndConditions--acceptTermsAndAgreements'] || /^Seleccione/.test(state.gender))) return error('Acepta los términos');
   if (state.step === 5) {
-    const data = {fields: f, source: state.source, phoneType: state.phoneType, region: state.region, previousWorker: state.previousWorker, work: state.work, edu: state.edu.map(x => x.n),
+    const data = {schools: state.edu.map(x => x.school), fields: f, source: state.source, phoneType: state.phoneType, region: state.region, previousWorker: state.previousWorker, work: state.work, edu: state.edu.map(x => x.n),
                   lang: state.lang, q: state.q, gender: state.gender, resume: state.resume, dates: state.dates};
     await fetch('/submit', {method: 'POST', body: JSON.stringify(data)});
     main.innerHTML = params.get('silencio') === '1' ? '<p>Cargando…</p>'  // sin un aviso conocido, como en Unisys

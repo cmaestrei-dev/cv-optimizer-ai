@@ -42,18 +42,21 @@ _START_OPTIONS = ", ".join(f"[data-automation-id={o}]" for o in ("useMyLastAppli
 ALREADY = re.compile(r"already applied|ya (te has postulado|has enviado|se ha postulado|ha solicitado)|you've applied|"
                      r"solicit[oó] este puesto|you applied for this", re.I)
 DECLINE = ("not wish", "decline", "prefer not", "prefiero no", "no deseo", "no quiero", "don't wish", "do not wish")
+# Accenture (2026-11-30): «Técnico universitario o Instituto técnico/ Diplomados» antes que «Educación técnica (colegio
+# técnico)», y «Universitario/Licenciado/…/Grado universitario» para una carrera (no «Técnico universitario»).
+_TECHNICAL = ("associate", "tecnico universitario", "instituto tecnico", "tecnologo", "tecnol", "technical", "tecnico")
+_BACHELOR = ("bachelor", "grado universitario", "licenciad", "pregrado", "universitari", "profesional", "grado")
+_AVOID = {_TECHNICAL: ("colegio", "secundaria", "high school", "bachiller"), _BACHELOR: ("tecnic", "technical", "colegio")}
 _YEAR_DEGREES = (  # del título del perfil a las opciones de Workday (en el orden en que se prueban)
     (re.compile(r"maestr|mag[ií]ster|master|mba"), ("master", "maestr", "magister")),
     (re.compile(r"doctor"), ("doctor",)),
     (re.compile(r"especializ"), ("especializ", "postgrad", "master")),
     # «Técnico Profesional en…» es técnico, no pregrado: va antes que «profesional en»
-    (re.compile(r"^(t[eé]cnic|tecn[oó]log)|associate"), ("associate", "tecnol", "tecnico", "técnico", "technical")),
-    (re.compile(r"ingenier|licenciat|profesional en|pregrado|universitari|bachelor|administrador|contador|abogad"),
-     ("bachelor", "licenciatura", "pregrado", "universitari", "profesional", "grado")),
+    (re.compile(r"^(t[eé]cnic|tecn[oó]log)|associate"), _TECHNICAL),
+    (re.compile(r"ingenier|licenciat|profesional en|pregrado|universitari|bachelor|administrador|contador|abogad"), _BACHELOR),
     # «Técnico en…» en cualquier parte del título, pero no «técnica» suelta: «Aspectos básicos de la asistencia técnica»
     # (un curso de Google) entraba como título técnico (sexto lote real, 2026-11-29)
-    (re.compile(r"\b(t[eé]cnic[oa]|tecn[oó]log[oa]) (profesional |laboral )?en\b"),
-     ("associate", "tecnol", "tecnico", "técnico", "technical")),
+    (re.compile(r"\b(t[eé]cnic[oa]|tecn[oó]log[oa]) (profesional |laboral )?en\b"), _TECHNICAL),
     (re.compile(r"bachiller"), ("high school", "bachiller", "secundaria")),
 )
 _COURSE = re.compile(r"\b(curso|course|certificad|certificate|bootcamp|diplomado|career path)", re.I)
@@ -180,9 +183,9 @@ def _options(page) -> list[str]:
     return [t.strip() for t in page.locator("li[role=option]:visible").all_inner_texts()]
 
 
-def _choose(page, field_id: str, answer: str, *, prefer: tuple[str, ...] = ()) -> bool:
+def _choose(page, field_id: str, answer: str, *, prefer: tuple[str, ...] = (), avoid: tuple[str, ...] = ()) -> bool:
     """Una lista (botón → `li[role=option]`): la opción que corresponde a `answer`, o la primera que contenga algo de
-    `prefer`. True si quedó elegida."""
+    `prefer` (en ese orden) y nada de `avoid`. True si quedó elegida."""
     box = page.locator(f"[id='{field_id}']")
     if not box.count():
         return False
@@ -192,7 +195,8 @@ def _choose(page, field_id: str, answer: str, *, prefer: tuple[str, ...] = ()) -
     options = [o for o in _options(page) if o and not normalize(o).startswith(("seleccione", "select"))]
     choice = pick_option(answer, options) if answer else None
     if not choice and prefer:
-        choice = next((o for p in prefer for o in options if p in normalize(o)), None)
+        allowed = [o for o in options if not any(a in normalize(o) for a in avoid)]
+        choice = next((o for p in prefer for o in allowed if p in normalize(o)), None)
     if not choice:
         page.keyboard.press("Escape")
         return False
@@ -256,20 +260,71 @@ def _fill(page, field_id: str, value: str) -> None:
 
 
 def _delete_block(page, field_id: str) -> bool:
-    """Pulsa «Eliminar» del bloque que contiene ese campo."""
-    return bool(page.evaluate("""id => { let block = document.getElementById(id);
+    """Pulsa «Eliminar» del bloque que contiene ese campo, solo si el botón es de ese bloque: en Accenture el primer
+    bloque de experiencia no tiene «Eliminar» y, subiendo, se pulsaba el de otro (2026-11-30)."""
+    return bool(page.evaluate("""id => { const start = document.getElementById(id); if (!start) return false;
+        const prefix = id.split('--')[0], kind = prefix.replace(/-\\d+$/, '');
+        let block = start;
         while (block && !(block.querySelectorAll && [...block.querySelectorAll('button')]
             .some(b => /^(eliminar|delete|remove)/i.test(b.innerText.trim())))) block = block.parentElement;
-        const b = block && [...block.querySelectorAll('button')].find(b => /^(eliminar|delete|remove)/i.test(b.innerText.trim()));
+        if (!block) return false;
+        const others = new Set([...block.querySelectorAll('[id^="' + kind + '-"]')].map(e => e.id.split('--')[0]));
+        if (others.size > 1) return false;
+        const b = [...block.querySelectorAll('button')].find(b => /^(eliminar|delete|remove)/i.test(b.innerText.trim()));
         if (b) b.click(); return !!b; }""", field_id))
 
 
-def _drop_empty(page, kind: str, key: str) -> None:
-    """Quita los bloques que quedaron vacíos (el séptimo lote real dejó una experiencia en blanco y Workday no avanzó)."""
-    for block in sorted(_blocks(page, kind)):
-        box = page.locator(f"[id='{block}--{key}']")
-        if box.count() and not box.input_value().strip() and _delete_block(page, f"{block}--{key}"):
-            time.sleep(0.8)
+def _block_order(block: str) -> int:
+    return int(re.search(r"(\d+)$", block).group(1)) if re.search(r"(\d+)$", block) else 0
+
+
+def _fit_blocks(page, kind: str, headings: tuple[str, ...], count: int) -> list[str]:
+    """Deja `count` bloques de la sección (experiencia, estudios): reutiliza los que hay (los de un borrador o del
+    autocompletado se sobrescriben), borra los que sobran desde el final y añade los que faltan."""
+    for _ in range(60):
+        blocks = sorted(_blocks(page, kind), key=_block_order)
+        if len(blocks) <= count:
+            break
+        last = page.locator(f"[id^='{blocks[-1]}--']")
+        if not last.count() or not _delete_block(page, last.first.get_attribute("id")):
+            break
+        for _ in range(10):
+            time.sleep(0.4)
+            if len(_blocks(page, kind)) < len(blocks):
+                break
+    blocks = sorted(_blocks(page, kind), key=_block_order)[:count]
+    while len(blocks) < count and (block := _add_block(page, kind, headings)):
+        blocks.append(block)
+    return blocks
+
+
+def _school(page, block: str, name: str) -> bool:
+    """El centro de estudios: un texto (`--schoolName`) o, en Accenture, un buscador (`--school`) donde se escribe y se
+    elige la institución tal cual (sin tildes ni mayúsculas)."""
+    if page.locator(f"[id='{block}--schoolName']").count():
+        _fill(page, f"{block}--schoolName", name)
+        return True
+    box = page.locator(f"[id='{block}--school']")
+    if not box.count() or not name:
+        return False
+    if _prompt_selected(page, f"{block}--school") and normalize(name) in normalize(
+            page.locator(f"[id='{block}--school']").locator("xpath=ancestor::*[starts-with(@data-automation-id,'formField-')][1]").inner_text()):
+        return True
+    box.click()
+    box.fill("")
+    box.press_sequentially(name, delay=40)
+    page.keyboard.press("Enter")
+    time.sleep(2.5)
+    options = [o.strip() for o in page.locator("[data-automation-id=promptOption]:visible").all_inner_texts() if o.strip()]
+    choice = next((o for o in options if normalize(o) == normalize(name)), None)
+    if not choice:
+        page.keyboard.press("Escape")
+        return False
+    page.locator("[data-automation-id=promptOption]:visible").filter(has_text=re.compile(rf"^\s*{re.escape(choice)}\s*$")).first.click()
+    time.sleep(1)
+    return _prompt_selected(page, f"{block}--school")
+
+
 
 
 def _wait_stable(page, seconds: float = 20) -> None:
@@ -293,21 +348,6 @@ def _wait_sections(page, seconds: float = 25) -> None:
     _wait_stable(page, max(deadline - time.monotonic(), 1))
 
 
-def _remove_all(page, prefix: str) -> None:
-    """Borra los bloques (experiencia, estudios) que dejó el autocompletado (lee mal el CV) o un borrador."""
-    for _ in range(60):
-        before = len(_blocks(page, prefix))
-        removed = page.evaluate("""prefix => { const e = [...document.querySelectorAll('[id^="' + prefix + '-"]')][0];
-            let block = e; while (block && !(block.querySelectorAll && [...block.querySelectorAll('button')]
-                .some(b => /^(eliminar|delete|remove)/i.test(b.innerText.trim())))) block = block.parentElement;
-            const b = block && [...block.querySelectorAll('button')].find(b => /^(eliminar|delete|remove)/i.test(b.innerText.trim()));
-            if (b) b.click(); return !!b; }""", prefix)
-        if not removed:
-            return
-        for _ in range(10):
-            time.sleep(0.4)
-            if len(_blocks(page, prefix)) < before:
-                break
 
 
 def _blocks(page, kind: str) -> set[str]:
@@ -357,6 +397,10 @@ def _degree_options(title: str) -> tuple[str, ...]:
         if pattern.search(t):
             return wanted
     return ("certificate", "certificado", "other", "otro")
+
+
+def _degree_avoid(title: str) -> tuple[str, ...]:
+    return _AVOID.get(_degree_options(title), ())
 
 
 def _my_information(page, person: Person, source: list[str]) -> list[str]:
@@ -410,39 +454,39 @@ def _my_information(page, person: Person, source: list[str]) -> list[str]:
 def _my_experience(page, profile: dict, person: Person, cv_pdf: Path) -> list[str]:
     missing = []
     _wait_sections(page)
-    _remove_all(page, "workExperience")
-    _remove_all(page, "education")
-    for exp in profile.get("experiences") or []:
-        block = _add_block(page, "workExperience", ("Experiencia profesional", "Work Experience", "Experiencia laboral"))
-        if not block:
-            missing.append("Experiencia profesional")
-            break
+    experiences = profile.get("experiences") or []
+    blocks = _fit_blocks(page, "workExperience", ("Experiencia profesional", "Work Experience", "Experiencia laboral"),
+                         len(experiences))
+    if len(blocks) < len(experiences):
+        missing.append("Experiencia profesional")
+    for block, exp in zip(blocks, experiences, strict=False):
         period = parse_period(exp.get("period_text") or "")
         _fill(page, f"{block}--jobTitle", exp.get("role", ""))
         _fill(page, f"{block}--companyName", exp.get("company", ""))
         _fill(page, f"{block}--location", exp.get("country") or "Colombia")
-        if period.is_current and page.locator(f"[id='{block}--currentlyWorkHere']").count():
-            page.locator(f"[id='{block}--currentlyWorkHere']").check()
+        current = page.locator(f"[id='{block}--currentlyWorkHere']")
+        if current.count() and current.is_checked() != bool(period.is_current):  # un bloque reutilizado puede traerla
+            current.click()
+            time.sleep(0.5)
         _date(page, f"{block}--startDate", period.start_month or 1, period.start_year)
         if not period.is_current:
             _date(page, f"{block}--endDate", period.end_month or 12, period.end_year or period.start_year)
         _fill(page, f"{block}--roleDescription", _experience_text(exp))
     degrees = [d for d in profile.get("education") or [] if not _COURSE.search(d.get("title", ""))
-               and any(pattern.search(normalize(d.get("title", ""))) for pattern, _ in _YEAR_DEGREES)]  # títulos, no cursos
-    for edu in degrees[:3]:
-        block = _add_block(page, "education", ("Estudios", "Education", "Educación"))
-        if not block:
-            missing.append("Estudios")
-            break
+               and any(pattern.search(normalize(d.get("title", ""))) for pattern, _ in _YEAR_DEGREES)][:3]  # títulos, no cursos
+    blocks = _fit_blocks(page, "education", ("Estudios", "Education", "Educación"), len(degrees))
+    if len(blocks) < len(degrees):
+        missing.append("Estudios")
+    for block, edu in zip(blocks, degrees, strict=False):
         period = parse_period(edu.get("period_text") or "")
-        _fill(page, f"{block}--schoolName", edu.get("institution") or edu.get("title", ""))
-        if page.locator(f"[id='{block}--degree']").count() and not _choose(page, f"{block}--degree", "",
-                                                                            prefer=_degree_options(edu.get("title", ""))):
-            missing.append(f"Titulación de {edu.get('title', '')}")
+        if not _school(page, block, edu.get("institution") or edu.get("title", "")):
+            missing.append(f"Centro de estudios de {edu.get('title', '')}")
+        title = edu.get("title", "")
+        if page.locator(f"[id='{block}--degree']").count() and not _choose(
+                page, f"{block}--degree", "", prefer=_degree_options(title), avoid=_degree_avoid(title)):
+            missing.append(f"Titulación de {title}")
         _date(page, f"{block}--firstYearAttended", None, period.start_year)
         _date(page, f"{block}--lastYearAttended", None, period.end_year or period.start_year)
-    _drop_empty(page, "workExperience", "jobTitle")
-    _drop_empty(page, "education", "schoolName")
     _languages(page, person)
     _resume(page, cv_pdf)  # LinkedIn y GitHub los trae el autocompletado del CV (verificado en Unisys)
     return missing
