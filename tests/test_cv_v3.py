@@ -304,3 +304,25 @@ def test_a_spanish_answer_to_an_english_question_is_rewritten():
     ]
     (answer,) = answer_screening(llm, [question], _profile())
     assert answer.answer == "I run the dealership's billing every month"
+
+
+def test_a_yes_about_a_company_or_tool_not_in_the_profile_goes_to_the_person():
+    # Accenture (2026-11-30): «¿Estás trabajando o has trabajado en los últimos 24 meses en algún proyecto con
+    # Accenture?» → la IA respondió «Sí». Nada que verificar en un «sí» suelto; ahora pasa a la persona.
+    from unittest.mock import MagicMock
+
+    from core.engine.screening import _yes_without_evidence, answer_screening
+
+    profile = _profile()
+    llm = MagicMock()
+    llm.label = "fake:model"
+    llm.complete.return_value = json.dumps({"answers": [
+        {"question": "q", "answer": "Sí"}, {"question": "q", "answer": "Yes"}, {"question": "q", "answer": "Sí"}]})
+    q = ["En tu empresa actual, ¿estás trabajando o has trabajado en los últimos 24 meses en algún proyecto con Accenture?",
+         "Have you used a Kraken product in the last six months?", "¿Has llevado la facturación de un concesionario?"]
+    accenture, kraken, backed = answer_screening(llm, q, profile)
+    assert accenture.needs_you and "Accenture" in accenture.note and kraken.needs_you
+    assert not backed.needs_you  # sin nombres propios que el perfil no tenga, el «sí» queda
+    assert _yes_without_evidence("¿Has trabajado con Python?", "Sí, en Acme", "Python, Django") == []
+    assert _yes_without_evidence("¿Has trabajado con SAP?", "No", "Python") == []  # un «no» nunca se frena
+    assert _yes_without_evidence("¿Estás disponible para viajar a Bogotá?", "Sí", "Python") == []  # no es experiencia
