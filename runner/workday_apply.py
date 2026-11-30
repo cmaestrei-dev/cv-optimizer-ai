@@ -183,6 +183,16 @@ def _options(page) -> list[str]:
     return [t.strip() for t in page.locator("li[role=option]:visible").all_inner_texts()]
 
 
+def _close_popups(page) -> None:
+    """Cierra las sugerencias de un buscador que hayan quedado abiertas: en Accenture, tras elegir la universidad, el
+    siguiente clic solo las cerraba y la lista de «Titulación» no se abría (2026-11-30)."""
+    for _ in range(3):
+        if not page.locator("[data-automation-id=promptOption]:visible").count():
+            return
+        page.keyboard.press("Escape")
+        time.sleep(0.6)
+
+
 def _choose(page, field_id: str, answer: str, *, prefer: tuple[str, ...] = (), avoid: tuple[str, ...] = ()) -> bool:
     """Una lista (botón → `li[role=option]`): la opción que corresponde a `answer`, o la primera que contenga algo de
     `prefer` (en ese orden) y nada de `avoid`. True si quedó elegida."""
@@ -190,6 +200,7 @@ def _choose(page, field_id: str, answer: str, *, prefer: tuple[str, ...] = (), a
     if not box.count():
         return False
     for _attempt in range(3):  # en Accenture la lista anterior aún se cerraba y el clic caía en ella (2026-11-30)
+        _close_popups(page)
         box.scroll_into_view_if_needed()
         box.click()
         time.sleep(1.2)
@@ -327,6 +338,7 @@ def _school(page, block: str, name: str) -> bool:
         return False
     page.locator("[data-automation-id=promptOption]:visible").filter(has_text=re.compile(rf"^\s*{re.escape(choice)}\s*$")).first.click()
     time.sleep(1)
+    _close_popups(page)
     return _prompt_selected(page, f"{block}--school")
 
 
@@ -666,6 +678,8 @@ def apply(page, offer_url: str, cv_pdf: Path, answerer: Answerer, *, submit: boo
         missing: list[str] = []
         if not step:
             return ApplyResult("error", "No encontré el formulario de Workday")
+        if re.search(r"crear cuenta|conectar|sign in|create account", step):  # la sesión venció (Accenture, 2026-11-30)
+            return ApplyResult("sin_sesion", "Workday pide iniciar sesión otra vez")
         if "revis" in step or "review" in step:
             break
         if "autom" in step or "autofill" in step or "curricul" in step or "resume" in step:
