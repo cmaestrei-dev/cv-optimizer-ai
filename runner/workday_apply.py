@@ -37,6 +37,7 @@ GONE = re.compile(r"no existe|doesn.t exist|does not exist|no longer|ya no (est[
 # «Solicitar», o «Continuar con solicitud» si hay un borrador (el ensayo del estudio dejó uno en Unisys).
 START = "[data-automation-id=adventureButton], [data-automation-id=continueButton]"
 # La oferta ya enviada dice «Solicitó este puesto el 28 de noviembre de 2026» (Unisys, primer envío real, 2026-11-29).
+CLOSED = "La oferta ya no recibe postulaciones (cerrada)"
 _START_OPTIONS = ", ".join(f"[data-automation-id={o}]" for o in ("useMyLastApplication", "autofillWithResume", "applyManually"))
 ALREADY = re.compile(r"already applied|ya (te has postulado|has enviado|se ha postulado|ha solicitado)|you've applied|"
                      r"solicit[oó] este puesto|you applied for this", re.I)
@@ -209,8 +210,11 @@ def _prompt(page, field_id: str, wanted: list[str]) -> bool:
     time.sleep(1.2)
     for _level in range(3):
         options = [o.strip() for o in page.locator("[data-automation-id=promptOption]:visible").all_inner_texts() if o.strip()]
+        # sin una opción como «sitio de la empresa» (Accenture: «Otros» → «No incluido en la lista», 2026-11-30), la que
+        # dice que no está en la lista
         choice = next((o for w in wanted for o in options if w in normalize(o)), None) or \
-            next((o for o in options if normalize(o).startswith(("other", "otro", "otra"))), None)
+            next((o for o in options if normalize(o).startswith(("other", "otro", "otra"))), None) or \
+            next((o for o in options if re.search(r"no incluid|not listed|not in the list|none of", normalize(o))), None)
         if not choice:
             break
         page.locator("[data-automation-id=promptOption]:visible").filter(
@@ -571,12 +575,12 @@ def apply(page, offer_url: str, cv_pdf: Path, answerer: Answerer, *, submit: boo
     offer = _offer_state(page)
     if not offer:
         return ApplyResult("error", "La oferta de Workday no cargó")
+    if offer == "cerrada":  # antes que la sesión: la página «no existe» no muestra la cuenta (DXC, 2026-11-30)
+        return ApplyResult("saltada", CLOSED)
     if not logged_in(page):
         return ApplyResult("sin_sesion", "La sesión de Workday se cerró")
     if offer == "postulada":
         return ApplyResult("ya_postulada")
-    if offer == "cerrada":
-        return ApplyResult("saltada", "La oferta ya no recibe postulaciones (cerrada)")
     page.locator(START).first.click()
     for _ in range(30):  # el aviso «Comience su solicitud» puede tardar más de 4 s (Accenture, 2026-11-30)
         time.sleep(0.5)

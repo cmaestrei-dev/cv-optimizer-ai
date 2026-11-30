@@ -143,9 +143,12 @@ function wire() {
     const show = (items, sub) => { box.innerHTML = items.map(i => `<div data-automation-id="promptOption">${i}</div>`).join('');
       box.querySelectorAll('[data-automation-id=promptOption]').forEach(o => o.onclick = () => {
         if (!sub && o.textContent === 'Acme Careers') show(['Acme Careers Site'], true);
+        else if (!sub && o.textContent === 'Otros') show(['Adquisición o filial de Acme', 'No incluido en la lista'], true);
+        else if (!sub && o.textContent === 'Webs de empleo') show(['51job', 'Bestjobs'], true);
         else if (sub) { state.source = o.textContent; snapshot(); render(); restore(); }
       }); };
-    show(['Job Sites', 'Referral', 'Acme Careers'], false);
+    // como en Accenture: ninguna opción de «sitio de la empresa»
+    show(params.get('fuente') === 'otros' ? ['Webs de empleo', 'Otros', 'Redes sociales'] : ['Job Sites', 'Referral', 'Acme Careers'], false);
     src.after(box);
   };
   document.querySelectorAll('.del').forEach(b => b.onclick = () => {
