@@ -88,8 +88,9 @@ def test_fills_every_step_from_the_profile_and_sends(chromium, tmp_path):
     assert sent["source"] == "Acme Careers Site" and sent["phoneType"] == "Mobile"
     # Accenture: código postal obligatorio, departamento y «¿Ha trabajado alguna vez para…?» → «No»
     assert (f["address--postalCode"], sent["region"], sent["previousWorker"]) == ("130010", "Bolívar", "No")
-    # la experiencia sale del perfil (el autocompletado no la trae) y el estudio mal leído se borró
-    assert len(sent["work"]) == 2 and 14 not in sent["edu"] and len(sent["edu"]) == 2  # sin el curso
+    # la experiencia sale del perfil (el autocompletado no la trae); el estudio mal leído se sobrescribe (sin los cursos)
+    assert len(sent["work"]) == 2 and len(sent["edu"]) == 2
+    assert [f[f"education-{n}--schoolName"] for n in sent["edu"]] == ["Universidad de Cartagena", "Universidad Autónoma de Bucaramanga"]
     first = sent["work"][0]
     assert f[f"workExperience-{first}--jobTitle"] == "Desarrollador Fullstack" and f[f"workExperience-{first}--currentlyWorkHere"] is True
     assert sent["dates"][f"workExperience-{first}--startDate"] == {"Month": "05", "Year": "2026"}
@@ -149,13 +150,22 @@ def test_a_saved_draft_is_redone_from_my_information(chromium, tmp_path):
     # El ensayo del 2026-11-28 dejó un borrador en Unisys: la oferta muestra «Continuar con solicitud» (no «Solicitar»;
     # el quinto y sexto lote la dieron por cerrada) y Workday reanuda en un paso avanzado, con datos viejos. El bot vuelve
     # hasta «Mi información» y rehace todo antes de enviar.
-    result, fake = run(chromium, tmp_path, offer=OFFER + "&borrador=1")
+    # Además, como Accenture (2026-11-30): el primer bloque de experiencia no se puede eliminar (se reutiliza: antes
+    # quedaba repetido), el centro de estudios es un buscador y las titulaciones están en español.
+    result, fake = run(chromium, tmp_path, offer=OFFER + "&borrador=1&escuela=lista")
     assert result.status == "enviada", result
     (sent,) = fake.posts
-    assert len(sent["work"]) == 2 and 14 not in sent["edu"] and sent["source"] == "Acme Careers Site"
+    f = sent["fields"]
+    assert sent["work"] == [30, 31] and sent["source"] == "Acme Careers Site"
+    assert (f["workExperience-30--companyName"], f["workExperience-30--currentlyWorkHere"]) == ("El Arte de Nicolás", True)
+    assert (f["workExperience-31--companyName"], f["workExperience-31--currentlyWorkHere"]) == ("Equimat", False)
+    assert sent["schools"] == ["Universidad de Cartagena", "Universidad Autónoma de Bucaramanga"]
+    assert [f[f"education-{n}--degree"] for n in sent["edu"]] == [
+        "Universitario/Licenciado/Estudios Superiores/Grado universitario", "Técnico universitario o Instituto técnico/ Diplomados"]
     assert sent["gender"] == "Male"  # el borrador decía «I donot wish to answer»; el banco manda
-    # las experiencias de ensayos anteriores se borran aunque el paso tarde en dibujarse (no se suma otra copia)
-    assert not {30, 31, 32} & set(sent["work"])
+    # las experiencias de ensayos anteriores se reutilizan (y la que sobra se borra) aunque el paso tarde en dibujarse:
+    # no se suma otra copia
+    assert 32 not in sent["work"]
     assert sent["fields"]["phoneNumber--phoneNumber"] == "3000000000"  # escrito con el teclado, también sobre el del borrador
 
 
