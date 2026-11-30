@@ -37,6 +37,7 @@ GONE = re.compile(r"no existe|doesn.t exist|does not exist|no longer|ya no (est[
 # «Solicitar», o «Continuar con solicitud» si hay un borrador (el ensayo del estudio dejó uno en Unisys).
 START = "[data-automation-id=adventureButton], [data-automation-id=continueButton]"
 # La oferta ya enviada dice «Solicitó este puesto el 28 de noviembre de 2026» (Unisys, primer envío real, 2026-11-29).
+_START_OPTIONS = ", ".join(f"[data-automation-id={o}]" for o in ("useMyLastApplication", "autofillWithResume", "applyManually"))
 ALREADY = re.compile(r"already applied|ya (te has postulado|has enviado|se ha postulado|ha solicitado)|you've applied|"
                      r"solicit[oó] este puesto|you applied for this", re.I)
 DECLINE = ("not wish", "decline", "prefer not", "prefiero no", "no deseo", "no quiero", "don't wish", "do not wish")
@@ -154,7 +155,10 @@ def _step(page) -> str:
 
 
 def _errors(page) -> list[str]:
-    return [t.strip() for t in page.locator("[data-automation-id=errorMessage]").all_inner_texts() if t.strip()]
+    """Lo que Workday dice que falta (en algunas empresas solo como alerta: «Error-¿Cómo nos ha conocido? El campo…»)."""
+    found = [t.strip() for t in page.locator("[data-automation-id=errorMessage]").all_inner_texts() if t.strip()]
+    return found or [re.sub(r"\s+", " ", t).strip()[:200] for t in page.locator(f"{FLOW} [role=alert]").all_inner_texts()
+                     if t.strip().startswith("Error")]
 
 
 def _next(page, wait: float = 6) -> list[str]:
@@ -327,8 +331,11 @@ def _add_block(page, kind: str, headings: tuple[str, ...]) -> str:
 
 
 def _prompt_selected(page, field_id: str) -> bool:
-    return bool(page.evaluate("""id => { let e = document.getElementById(id);
-        while (e && !(e.querySelector && e.querySelector('[data-automation-id=selectedItemList]'))) e = e.parentElement;
+    """Si la lista ya tiene algo elegido, mirando solo dentro de su campo (`formField-…`): en DXC la lista de «¿Cómo nos
+    ha conocido?» aún no existía y, subiendo, se encontraba «Colombia (+57)» del teléfono (lote del 2026-11-30)."""
+    return bool(page.evaluate("""id => { const field = document.getElementById(id); if (!field) return false;
+        let e = field.closest('[data-automation-id^="formField-"]');
+        if (!e) { e = field; while (e && !(e.querySelector && e.querySelector('[data-automation-id=selectedItemList]'))) e = e.parentElement; }
         return !!(e && e.querySelector('[data-automation-id=selectedItem]')); }""", field_id))
 
 
@@ -571,7 +578,10 @@ def apply(page, offer_url: str, cv_pdf: Path, answerer: Answerer, *, submit: boo
     if offer == "cerrada":
         return ApplyResult("saltada", "La oferta ya no recibe postulaciones (cerrada)")
     page.locator(START).first.click()
-    time.sleep(4)
+    for _ in range(30):  # el aviso «Comience su solicitud» puede tardar más de 4 s (Accenture, 2026-11-30)
+        time.sleep(0.5)
+        if page.locator(_START_OPTIONS).count() or _step(page):
+            break
     for option in ("useMyLastApplication", "autofillWithResume", "applyManually"):
         choice = page.locator(f"[data-automation-id={option}]")
         if choice.count():

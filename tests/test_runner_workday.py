@@ -77,7 +77,9 @@ def run(chromium, tmp_path, *, submit=True, bank=None, offer=OFFER, shot=None):
 
 
 def test_fills_every_step_from_the_profile_and_sends(chromium, tmp_path):
-    result, fake = run(chromium, tmp_path)
+    # Lote del 2026-11-30: en Accenture el aviso «Comience su solicitud» tardó y el bot no encontró el formulario; en DXC
+    # «¿Cómo nos ha conocido?» quedó vacío porque el bot vio «Colombia (+57)» del teléfono como si fuera su respuesta.
+    result, fake = run(chromium, tmp_path, offer=OFFER + "&aviso=lento")
     assert result.status == "enviada", result
     (sent,) = fake.posts
     f = sent["fields"]
