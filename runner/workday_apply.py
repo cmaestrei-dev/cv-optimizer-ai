@@ -183,11 +183,16 @@ def _options(page) -> list[str]:
     return [t.strip() for t in page.locator("li[role=option]:visible").all_inner_texts()]
 
 
+def _open_suggestions(page) -> int:
+    """Sugerencias de un buscador abiertas (sin contar lo ya elegido: «Colombia (+57)», la universidad…)."""
+    return page.evaluate("""() => [...document.querySelectorAll('[data-automation-id=promptOption]')].filter(e => e.offsetParent
+        && !e.closest('[data-automation-id=selectedItemList], [data-automation-id=selectedItem]')).length""")
+
+
 def _close_popups(page) -> None:
-    """Cierra las sugerencias de un buscador que hayan quedado abiertas: en Accenture, tras elegir la universidad, el
-    siguiente clic solo las cerraba y la lista de «Titulación» no se abría (2026-11-30)."""
+    """Cierra las sugerencias de un buscador que hayan quedado abiertas (Escape)."""
     for _ in range(3):
-        if not page.locator("[data-automation-id=promptOption]:visible").count():
+        if not _open_suggestions(page):
             return
         page.keyboard.press("Escape")
         time.sleep(0.6)
@@ -205,6 +210,10 @@ def _choose(page, field_id: str, answer: str, *, prefer: tuple[str, ...] = (), a
         box.click()
         time.sleep(1.2)
         options = [o for o in _options(page) if o and not normalize(o).startswith(("seleccione", "select"))]
+        if not options:  # la lista no se abrió: el clic solo cerró otra que seguía abierta (Accenture, tras el buscador)
+            page.keyboard.press("Escape")
+            time.sleep(0.8)
+            continue
         choice = pick_option(answer, options) if answer else None
         if not choice and prefer:
             allowed = [o for o in options if not any(a in normalize(o) for a in avoid)]

@@ -187,15 +187,14 @@ function wire() {
     pop.innerHTML = found.map(n => `<div data-automation-id="promptOption">${n}</div>`).join('');
     pop.querySelectorAll('[data-automation-id=promptOption]').forEach(o => o.onclick = () => {
       snapshot(); state.edu.find(x => String(x.n) === box.dataset.n).school = o.textContent; render(); restore();
-      // como en Accenture: tras elegir, las sugerencias siguen abiertas; el siguiente clic fuera solo las cierra
+      // como en Accenture: tras elegir, queda abierta una lista del buscador que Escape no cierra; el siguiente clic
+      // fuera solo la cierra (no abre lo que se pulsó)
       const again = document.createElement('div'); again.className = 'prompt school-pop';
-      again.innerHTML = found.map(n => `<div data-automation-id="promptOption">${n}</div>`).join('');
+      again.innerHTML = found.map(n => `<div class="suggestion">${n}</div>`).join('');
       document.getElementById('main').appendChild(again);
-      const close = () => { again.remove(); document.removeEventListener('click', swallow, true);
-                            document.removeEventListener('keydown', esc, true); };
-      const swallow = ev => { if (again.contains(ev.target)) return; ev.stopPropagation(); ev.preventDefault(); close(); };
-      const esc = ev => { if (ev.key === 'Escape') close(); };
-      setTimeout(() => { document.addEventListener('click', swallow, true); document.addEventListener('keydown', esc, true); });
+      const swallow = ev => { if (again.contains(ev.target)) return; ev.stopPropagation(); ev.preventDefault(); again.remove();
+                              document.removeEventListener('click', swallow, true); };
+      setTimeout(() => document.addEventListener('click', swallow, true));
     });
     box.after(pop);
   });
