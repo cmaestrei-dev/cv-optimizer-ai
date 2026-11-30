@@ -1676,7 +1676,7 @@ def _batch_pending(state: State, site) -> list[tuple[str, dict]]:
     for key, rec in state.data.get("vigiladas", {}).items():
         if not key.startswith(site.name + ":") or "app" not in rec or rec.get("listo"):
             continue
-        if rec.get("estado") in ("enviada", "ya_postulada", "descartada"):
+        if rec.get("estado") in ("enviada", "ya_postulada", "descartada", "cerrada"):
             continue
         if (rec.get("puntaje") or 0) < site.min_score or not watch.matches(site, rec.get("cargo", "")):
             continue
@@ -1761,7 +1761,8 @@ def _batch_apply(api: Api, conf: cfg.Config, state: State, site, page, pending: 
             except ApiError as e:
                 print(f"    Enviada en {site.name}, pero la app no la registró: {e.detail}")
         if result.status in ("enviada", "ya_postulada", "saltada"):
-            rec["estado"] = result.status
+            # una cerrada no se reintenta (las saltadas sí, por si ya tienen respuesta a sus preguntas)
+            rec["estado"] = "cerrada" if workday and result.detail == wd.CLOSED else result.status
             if result.unanswered:
                 rec["preguntas"] = result.unanswered[:6]
         state.save()

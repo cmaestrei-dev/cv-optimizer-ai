@@ -122,6 +122,27 @@ def test_names_and_login_page():
 
 
 
+def test_without_a_company_site_option_the_source_is_not_in_the_list(chromium, tmp_path):
+    # Accenture (2026-11-30): «¿Cómo nos ha conocido?» no tiene «sitio de la empresa»; lo cierto es «Otros → No incluido
+    # en la lista» (la vacante salió de su portal de empleos).
+    result, fake = run(chromium, tmp_path, offer=OFFER + "&fuente=otros")
+    assert result.status == "enviada", result
+    assert fake.posts[0]["source"] == "No incluido en la lista"
+
+
+def test_a_closed_offer_is_closed_even_without_the_account_in_the_header(chromium, tmp_path):
+    # DXC (2026-11-30): en la página «no existe» no sale la cuenta, y el bot daba la sesión por cerrada.
+    page = chromium.new_page()
+    page.route("**/*", lambda route, request: route.fulfill(
+        status=200, content_type="text/html", body="<main><p>La página que busca no existe.</p></main>"))
+    try:
+        result = wd.apply(page, "https://acme.wd1.myworkdayjobs.com/es/Acme/job/X_REQ9", tmp_path / "cv.pdf", lambda qs: {},
+                          submit=True, profile=PROFILE, person=PERSON, overrides=BANK, source=["careers"])
+    finally:
+        page.close()
+    assert (result.status, result.detail) == ("saltada", wd.CLOSED)
+
+
 def test_a_saved_draft_is_redone_from_my_information(chromium, tmp_path):
     # El ensayo del 2026-11-28 dejó un borrador en Unisys: la oferta muestra «Continuar con solicitud» (no «Solicitar»;
     # el quinto y sexto lote la dieron por cerrada) y Workday reanuda en un paso avanzado, con datos viejos. El bot vuelve
