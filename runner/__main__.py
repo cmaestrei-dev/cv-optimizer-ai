@@ -1826,8 +1826,11 @@ def _lote_workday(api: Api, conf: cfg.Config, sites, *, submit: bool, limit: int
                 site, ready, tab = inside
                 print(f"\n== {site.name}: sesión abierta; {len(ready)} oferta(s).", flush=True)
                 started = time.monotonic()
-                results += [(site.name, cargo, status) for cargo, status in
-                            _batch_apply(api, conf, state, site, tab, ready, submit=submit)]
+                try:
+                    results += [(site.name, cargo, status) for cargo, status in
+                                _batch_apply(api, conf, state, site, tab, ready, submit=submit)]
+                except ApiError as e:  # la app no respondió (p. ej. 504): esa empresa queda para el próximo lote
+                    print(f"{site.name}: la app no respondió ({e.detail}); sigo con las demás.")
                 deadline += time.monotonic() - started  # postular no gasta el tiempo para entrar en las demás
             for site, _ready, _tab in waiting:
                 print(f"{site.name}: no entraste a tiempo; ahí no se postuló nada.")

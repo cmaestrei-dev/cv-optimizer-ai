@@ -189,21 +189,26 @@ def _choose(page, field_id: str, answer: str, *, prefer: tuple[str, ...] = (), a
     box = page.locator(f"[id='{field_id}']")
     if not box.count():
         return False
-    box.scroll_into_view_if_needed()
-    box.click()
-    time.sleep(1)
-    options = [o for o in _options(page) if o and not normalize(o).startswith(("seleccione", "select"))]
-    choice = pick_option(answer, options) if answer else None
-    if not choice and prefer:
-        allowed = [o for o in options if not any(a in normalize(o) for a in avoid)]
-        choice = next((o for p in prefer for o in allowed if p in normalize(o)), None)
-    if not choice:
+    for _attempt in range(3):  # en Accenture la lista anterior aún se cerraba y el clic caía en ella (2026-11-30)
+        box.scroll_into_view_if_needed()
+        box.click()
+        time.sleep(1.2)
+        options = [o for o in _options(page) if o and not normalize(o).startswith(("seleccione", "select"))]
+        choice = pick_option(answer, options) if answer else None
+        if not choice and prefer:
+            allowed = [o for o in options if not any(a in normalize(o) for a in avoid)]
+            choice = next((o for p in prefer for o in allowed if p in normalize(o)), None)
+        if not choice:
+            page.keyboard.press("Escape")
+            return False
+        exact = re.compile(rf"^\s*{re.escape(choice)}\s*$")  # texto completo: «Male» está dentro de «Female»
+        page.locator("li[role=option]:visible").filter(has_text=exact).first.click()
+        time.sleep(0.8)
+        if normalize(box.inner_text()) == normalize(choice):
+            return True
         page.keyboard.press("Escape")
-        return False
-    exact = re.compile(rf"^\s*{re.escape(choice)}\s*$")  # texto completo: «Male» está dentro de «Female»
-    page.locator("li[role=option]:visible").filter(has_text=exact).first.click()
-    time.sleep(0.6)
-    return normalize(box.inner_text()) == normalize(choice)
+        time.sleep(0.8)
+    return False
 
 
 def _prompt(page, field_id: str, wanted: list[str]) -> bool:
@@ -405,7 +410,7 @@ def _degree_avoid(title: str) -> tuple[str, ...]:
 
 def _my_information(page, person: Person, source: list[str]) -> list[str]:
     missing = []
-    for _ in range(30):  # el teléfono es lo último que aparece
+    for _ in range(80):  # el teléfono es lo último que aparece (en Accenture, a veces más de 15 s)
         if page.locator("[id='phoneNumber--phoneNumber']").count():
             break
         time.sleep(0.5)
@@ -678,8 +683,10 @@ def apply(page, offer_url: str, cv_pdf: Path, answerer: Answerer, *, submit: boo
                 return ApplyResult("saltada", "Esta postulación la envías tú (lo pide el formulario)", follow_up=reason)
         elif "voluntar" in step or "disclos" in step or "identif" in step:
             missing = _disclosures(page, overrides)
-        if missing:
-            return ApplyResult("saltada", f"Workday: falta en «{step}»", unanswered=missing[:6])
+        if missing and ("pregunta" in step or "question" in step or "voluntar" in step or "disclos" in step):
+            return ApplyResult("saltada", f"Workday: falta en «{step}»", unanswered=missing[:6])  # preguntas: el banco
+        if missing:  # datos que llena el bot (teléfono, titulación…): un fallo suyo, se reintenta, no va a /preguntas
+            return ApplyResult("error", f"Workday: no pude llenar en «{step}»: {'; '.join(missing)[:200]}")
         if errors := _next(page):  # un fallo al llenar, no una pregunta sin respuesta: se reintenta en el próximo lote
             return ApplyResult("error", f"Workday no aceptó «{step}»: {'; '.join(errors)[:200]}")
         if len(seen) >= 3 and seen[-1] == seen[-3]:
