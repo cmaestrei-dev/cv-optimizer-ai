@@ -186,7 +186,17 @@ function wire() {
     const pop = document.createElement('div'); pop.className = 'prompt';
     pop.innerHTML = found.map(n => `<div data-automation-id="promptOption">${n}</div>`).join('');
     pop.querySelectorAll('[data-automation-id=promptOption]').forEach(o => o.onclick = () => {
-      snapshot(); state.edu.find(x => String(x.n) === box.dataset.n).school = o.textContent; render(); restore(); });
+      snapshot(); state.edu.find(x => String(x.n) === box.dataset.n).school = o.textContent; render(); restore();
+      // como en Accenture: tras elegir, las sugerencias siguen abiertas; el siguiente clic fuera solo las cierra
+      const again = document.createElement('div'); again.className = 'prompt school-pop';
+      again.innerHTML = found.map(n => `<div data-automation-id="promptOption">${n}</div>`).join('');
+      document.getElementById('main').appendChild(again);
+      const close = () => { again.remove(); document.removeEventListener('click', swallow, true);
+                            document.removeEventListener('keydown', esc, true); };
+      const swallow = ev => { if (again.contains(ev.target)) return; ev.stopPropagation(); ev.preventDefault(); close(); };
+      const esc = ev => { if (ev.key === 'Escape') close(); };
+      setTimeout(() => { document.addEventListener('click', swallow, true); document.addEventListener('keydown', esc, true); });
+    });
     box.after(pop);
   });
   const rf = document.getElementById('resume-file'); if (rf) rf.onchange = e => { state.resume = e.target.files[0].name; render(); restore(); };
