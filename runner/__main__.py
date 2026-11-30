@@ -1698,7 +1698,9 @@ def _workday_person(conf: cfg.Config, profile: dict):
     address = answers.bank_answer("tu direccion", conf.answers) or ""
     address = address.split(f", {city}")[0] if city and f", {city}" in address else address
     return wd.Person(first, last, second, address, city, contact.get("phone", ""), contact.get("linkedin_url", ""),
-                     contact.get("github_url", ""), answers.bank_answer("nivel de ingles", conf.answers) or "")
+                     contact.get("github_url", ""), answers.bank_answer("nivel de ingles", conf.answers) or "",
+                     postal=answers.bank_answer("codigo postal", conf.answers) or "",
+                     region=answers.bank_answer("departamento de residencia", conf.answers) or "")
 
 
 def _batch_ready(api: Api, state: State, site, limit: int = 0) -> list[tuple[str, dict]]:

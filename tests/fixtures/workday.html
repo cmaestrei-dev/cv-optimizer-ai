@@ -77,6 +77,11 @@ function render() {
       + input('name--legalName--secondaryLastName', 'Apellido materno', false)
       + input('address--addressLine1', 'Línea de dirección 1', true)
       + input('address--city', 'Ciudad', false, 'Cartagena')
+      // como en Accenture (2026-11-30): código postal obligatorio, departamento y «¿Ha trabajado alguna vez…?» en radios
+      + input('address--postalCode', 'Código postal', true)
+      + listButton('address--countryRegion', 'Departamento', state.region || 'Seleccione un valor', ['Antioquia', 'Bolívar', 'Cundinamarca'], v => state.region = v)
+      + '<fieldset id="previousWorker--candidateIsPreviousWorker"><legend>¿Ha trabajado alguna vez para Acme o alguna de sus filiales?*</legend>'
+      + '<input type="radio" name="pw" id="pw-si"><label for="pw-si">Sí</label><input type="radio" name="pw" id="pw-no"><label for="pw-no">No</label></fieldset>'
       + listButton('phoneNumber--phoneType', 'Tipo de dispositivo telefónico', state.phoneType, ['Landline', 'Mobile'], v => state.phoneType = v)
       + '<div id="phone-slot"></div>';
     // al entrar en «Mi información», Workday dibuja el teléfono después del resto
@@ -174,11 +179,13 @@ function error(msg) { main.querySelector('#body').insertAdjacentHTML('afterbegin
 async function next() {
   snapshot();
   const f = state.fields;
-  if (state.step === 1 && (!state.source || !f['address--addressLine1'] || /^Seleccione/.test(state.phoneType))) return error('Faltan campos obligatorios');
+  if (state.step === 1 && document.getElementById('pw-no')) state.previousWorker = document.getElementById('pw-no').checked ? 'No' : (document.getElementById('pw-si').checked ? 'Sí' : '');
+  if (state.step === 1 && (!state.source || !f['address--addressLine1'] || /^Seleccione/.test(state.phoneType)
+      || !f['address--postalCode'] || !state.previousWorker)) return error('Faltan campos obligatorios');
   if (state.step === 2 && (!state.work.length || state.edu.some(x => /^Seleccione/.test(f[`education-${x.n}--degree`] || 'Seleccione')) || !state.lang.read)) return error('Completa tu experiencia');
   if (state.step === 4 && (!f['termsAndConditions--acceptTermsAndAgreements'] || /^Seleccione/.test(state.gender))) return error('Acepta los términos');
   if (state.step === 5) {
-    const data = {fields: f, source: state.source, phoneType: state.phoneType, work: state.work, edu: state.edu.map(x => x.n),
+    const data = {fields: f, source: state.source, phoneType: state.phoneType, region: state.region, previousWorker: state.previousWorker, work: state.work, edu: state.edu.map(x => x.n),
                   lang: state.lang, q: state.q, gender: state.gender, resume: state.resume, dates: state.dates};
     await fetch('/submit', {method: 'POST', body: JSON.stringify(data)});
     main.innerHTML = params.get('silencio') === '1' ? '<p>Cargando…</p>'  // sin un aviso conocido, como en Unisys

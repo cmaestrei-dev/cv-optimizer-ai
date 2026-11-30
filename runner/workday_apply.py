@@ -82,6 +82,8 @@ class Person:
     linkedin: str
     github: str
     english: str  # nivel del marco europeo («A2») o vacío
+    postal: str = ""  # código postal (Accenture lo exige, 2026-11-30)
+    region: str = ""  # departamento («Bolívar»)
 
 
 def split_legal_name(full: str) -> tuple[str, str, str]:
@@ -370,9 +372,13 @@ def _my_information(page, person: Person, source: list[str]) -> list[str]:
         missing.append(fields["source--source"]["label"] or "¿Cómo nos ha conocido?")
     for fid, value in (("name--legalName--firstName", person.first), ("name--legalName--lastName", person.last),
                        ("name--legalName--secondaryLastName", person.second_last),
-                       ("address--addressLine1", person.address), ("address--city", person.city)):
+                       ("address--addressLine1", person.address), ("address--city", person.city),
+                       ("address--postalCode", person.postal)):
         if fid in fields:
             _fill(page, fid, value)
+    region = fields.get("address--countryRegion")
+    if region and person.region and normalize(region["value"]).startswith(("seleccione", "select")):
+        _choose(page, "address--countryRegion", person.region)
     phone = page.locator("[id='phoneNumber--phoneNumber']")
     if not phone.count():
         missing.append("Número de teléfono (no apareció)")
@@ -389,9 +395,11 @@ def _my_information(page, person: Person, source: list[str]) -> list[str]:
     if unset and not _choose(page, "phoneNumber--phoneType", "", prefer=("mobile", "movil", "celular", "cell")):
         missing.append("Tipo de dispositivo telefónico")
     # «¿Ha trabajado antes para la empresa?» (radios, en algunas): «No» (cada una es una empresa donde no trabajó).
-    page.evaluate("""() => { for (const fs of document.querySelectorAll('[data-automation-id=applyFlowPage] fieldset')) {
-        const legend = (fs.querySelector('legend') || {}).innerText || '';
-        if (!/previous|anteriormente|antes para|worked for|trabajado (antes|anteriormente)/i.test(legend)) continue;
+    page.evaluate("""() => { for (const fs of document.querySelectorAll('[data-automation-id=applyFlowPage] fieldset, [data-automation-id=applyFlowPage] [role=radiogroup]')) {
+        const legend = (fs.querySelector('legend') || {}).innerText || fs.getAttribute('aria-label') || '';
+        // «¿Ha trabajado alguna vez para Accenture o alguna de sus filiales?» (2026-11-30)
+        if (!/previous|anteriormente|antes para|worked for|trabajado (antes|anteriormente|alguna vez)/i.test(legend)
+            && !fs.querySelector('[id*="PreviousWorker" i]') && !/PreviousWorker/i.test(fs.id)) continue;
         const radios = [...fs.querySelectorAll('input[type=radio]')];
         if (radios.some(r => r.checked)) continue;
         const no = radios.find(r => /^no$/i.test(((document.querySelector('label[for="' + CSS.escape(r.id) + '"]') || {}).innerText || '').trim()));

@@ -31,7 +31,7 @@ PROFILE = {
     ],
 }
 PERSON = wd.Person("Camilo Andres", "Maestre", "Iglesias", "Cr 83B, barrio Los Alpes", "Cartagena", "+57 300 000 0000",
-                   "https://www.linkedin.com/in/camilo", "https://github.com/camilo", "A2")
+                   "https://www.linkedin.com/in/camilo", "https://github.com/camilo", "A2", postal="130010", region="Bolívar")
 APPLIED = ('<header><button id="accountSettingsButton">camilo@example.com</button></header><div data-automation-id="jobPostingPage">'
            "<h2>Agente de soporte</h2><p>Solicitó este puesto el 28 de noviembre de 2026. Consulta de solicitud</p></div>")
 BANK = {"legally eligible to work": "Sí", "previously worked for our company": "No", "gender|genero": "Masculino (Male, hombre)"}
@@ -86,6 +86,8 @@ def test_fills_every_step_from_the_profile_and_sends(chromium, tmp_path):
     assert (f["name--legalName--firstName"], f["name--legalName--secondaryLastName"]) == ("Camilo Andres", "Iglesias")
     assert (f["address--addressLine1"], f["phoneNumber--phoneNumber"]) == ("Cr 83B, barrio Los Alpes", "3000000000")
     assert sent["source"] == "Acme Careers Site" and sent["phoneType"] == "Mobile"
+    # Accenture: código postal obligatorio, departamento y «¿Ha trabajado alguna vez para…?» → «No»
+    assert (f["address--postalCode"], sent["region"], sent["previousWorker"]) == ("130010", "Bolívar", "No")
     # la experiencia sale del perfil (el autocompletado no la trae) y el estudio mal leído se borró
     assert len(sent["work"]) == 2 and 14 not in sent["edu"] and len(sent["edu"]) == 2  # sin el curso
     first = sent["work"][0]
