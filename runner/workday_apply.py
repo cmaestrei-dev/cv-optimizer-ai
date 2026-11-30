@@ -636,7 +636,7 @@ def _review_problems(page, wait: float = 15) -> list[str]:
     return ["Teléfono"] if re.search(r"(Tel[eé]fono|Phone)\s*\n\s*(Sin respuesta|No response)", text) else []
 
 
-def _offer_state(page, timeout: float = 40, grace: float = 5) -> str:
+def _offer_state(page, timeout: float = 40, grace: float = 15) -> str:
     """Espera a que Workday dibuje la oferta: la cabecera con la cuenta aparece antes que «Postular» (el quinto lote real
     buscó el botón a los 5 s y dio por cerrada una oferta abierta, 2026-11-28). «abierta», «postulada», «cerrada» o
     «» si no cargó."""
@@ -650,7 +650,9 @@ def _offer_state(page, timeout: float = 40, grace: float = 5) -> str:
             return "abierta"
         if page.locator("[data-automation-id=jobPostingPage]").count():
             posting_since = posting_since or time.monotonic()
-            if time.monotonic() - posting_since >= grace:  # la oferta está y el botón no llegó
+            # la oferta está y el botón no llegó; con una conexión lenta (el celular como módem) tardó más de 5 s y una
+            # oferta abierta se dio por cerrada (Accenture, 2026-11-30)
+            if time.monotonic() - posting_since >= grace:
                 return "cerrada"
         elif GONE.search(body):
             return "cerrada"
