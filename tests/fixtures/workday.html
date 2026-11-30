@@ -104,6 +104,10 @@ function render() {
       + listButton('language-11--speak', 'Speak', state.lang.speak || 'Seleccione un valor', ['High', 'Low', 'Moderate'], v => state.lang.speak = v)
       + '<button type="button" data-automation-id="delete-file">Eliminar archivo</button></div>'
       + `<div>${state.resume ? state.resume + ' successfully uploaded' : ''}</div><input type="file" id="resume-file">`;
+  } else if (state.step === 3 && params.get('borrador') === '1' && state.shown !== 3 && !state.waiting) {
+    // en un borrador, las preguntas tardan en dibujarse (Accenture, 2026-11-30)
+    state.waiting = true; setTimeout(() => { state.waiting = false; state.shown = 3; render(); restore(); }, 3000);
+    body = '<p>Cargando…</p>';
   } else if (state.step === 3) {
     body = listButton('primaryQuestionnaire--1', 'Are you legally eligible to work in the country to which you are applying?', state.q['1'] || 'Seleccione un valor', ['Yes', 'No'], v => state.q['1'] = v)
       + listButton('primaryQuestionnaire--2', 'Have you previously worked for our company?', state.q['2'] || 'Seleccione un valor', ['Yes', 'No'], v => state.q['2'] = v);
@@ -237,6 +241,7 @@ if (location.pathname.includes('/job/')) {
       [30, 31, 32].forEach(w => { state.fields[`workExperience-${w}--jobTitle`] = 'Desarrollador Fullstack';
         state.fields[`workExperience-${w}--companyName`] = 'El Arte de Nicolás'; });
       state.fields['phoneNumber--phoneNumber'] = '300 0000000';  // Workday lo guarda con formato
+      state.q['2'] = 'Yes';  // una respuesta vieja y falsa del borrador: el banco dice «No»
       render(); };
   } else {
     main.innerHTML = '<div data-automation-id="jobPostingPage"><h1>Agente de soporte</h1><button data-automation-id="adventureButton">Solicitar</button><div id="opts"></div></div>';

@@ -163,6 +163,8 @@ def test_a_saved_draft_is_redone_from_my_information(chromium, tmp_path):
     assert [f[f"education-{n}--degree"] for n in sent["edu"]] == [
         "Universitario/Licenciado/Estudios Superiores/Grado universitario", "Técnico universitario o Instituto técnico/ Diplomados"]
     assert sent["gender"] == "Male"  # el borrador decía «I donot wish to answer»; el banco manda
+    # las preguntas tardan en dibujarse y el borrador traía «Yes» a «¿trabajaste antes para la empresa?»: el banco manda
+    assert sent["q"]["2"] == "No"
     # las experiencias de ensayos anteriores se reutilizan (y la que sobra se borra) aunque el paso tarde en dibujarse:
     # no se suma otra copia
     assert 32 not in sent["work"]

@@ -562,9 +562,20 @@ def _stale(field: dict, overrides: dict[str, str]) -> bool:
     return field["tag"] == "BUTTON" and bool(answer) and pick_option(answer, [field["value"]]) is None
 
 
+def _wait_fields(page, seconds: float = 20) -> None:
+    """Espera a que el paso muestre sus campos y deje de cambiar: en un borrador de Accenture, las preguntas se leyeron
+    antes de dibujarse (ninguna), el bot avanzó y quedó la respuesta vieja del borrador, un «Sí» falso (2026-11-30)."""
+    for _ in range(int(seconds * 2)):
+        if page.evaluate(_FIELDS):
+            break
+        time.sleep(0.5)
+    _wait_stable(page)
+
+
 def _questions(page, answerer: Answerer, overrides: dict[str, str]) -> tuple[list[str], str]:
     """Preguntas de la empresa. Devuelve las que quedaron sin respuesta y, si el formulario es solo para humanos, el
     motivo (entonces no se responde nada)."""
+    _wait_fields(page)
     fields = [f for f in page.evaluate(_FIELDS) if f["label"] and not f["id"].startswith(("country--", "language"))]
     if reason := human_only([f["label"] for f in fields]):
         return [], reason
@@ -597,6 +608,7 @@ def _questions(page, answerer: Answerer, overrides: dict[str, str]) -> tuple[lis
 def _disclosures(page, overrides: dict[str, str]) -> list[str]:
     """Datos voluntarios: lo que diga el banco (género) o «prefiero no responder»; los términos obligatorios se aceptan."""
     missing = []
+    _wait_fields(page)
     for f in page.evaluate(_FIELDS):
         if f["type"] == "checkbox" and re.search(r"terms|t[eé]rminos|consent|acepto|agree", f["label"], re.I):
             if not f["value"]:
