@@ -66,8 +66,12 @@ function render() {
   if (state.step === 0) {
     body = '<input type="file" id="autofill-file">';
   } else if (state.step === 1) {
-    body = `<label for="source--source">¿Cómo nos ha conocido?*</label><div><input id="source--source" aria-required="true">
-              <div data-automation-id="selectedItemList">${state.source ? `<div data-automation-id="selectedItem">${state.source}</div>` : ''}</div></div>`
+    // Como en DXC: la lista de lo elegido solo existe si hay algo elegido, y el código de país del teléfono (otro campo)
+    // ya tiene «Colombia (+57)»
+    body = `<div data-automation-id="formField-source"><label for="source--source">¿Cómo nos ha conocido?*</label><div><input id="source--source" aria-required="true">
+              ${state.source ? `<div data-automation-id="selectedItemList"><div data-automation-id="selectedItem">${state.source}</div></div>` : ''}</div></div>`
+      + '<div data-automation-id="formField-countryPhoneCode"><label for="phoneNumber--countryPhoneCode">Código telefónico de país*</label>'
+      + '<input id="phoneNumber--countryPhoneCode"><div data-automation-id="selectedItemList"><div data-automation-id="selectedItem">Colombia (+57)</div></div></div>'
       + input('name--legalName--firstName', 'Nombre(s) de pila', true, 'Camilo')
       + input('name--legalName--lastName', 'Apellido paterno', true, 'Maestre')
       + input('name--legalName--secondaryLastName', 'Apellido materno', false)
@@ -193,10 +197,10 @@ if (location.pathname.includes('/job/')) {
       render(); };
   } else {
     main.innerHTML = '<div data-automation-id="jobPostingPage"><h1>Agente de soporte</h1><button data-automation-id="adventureButton">Solicitar</button><div id="opts"></div></div>';
-    document.querySelector('[data-automation-id=adventureButton]').onclick = () => {
+    document.querySelector('[data-automation-id=adventureButton]').onclick = () => setTimeout(() => {
       document.getElementById('opts').innerHTML = '<button data-automation-id="autofillWithResume">Autocompletar</button><button data-automation-id="applyManually">Manual</button>';
       document.querySelector('[data-automation-id=autofillWithResume]').onclick = () => { state.step = 0; render(); };
-    };
+    }, params.get('aviso') === 'lento' ? 6000 : 0);  // en Accenture «Comience su solicitud» tarda
   }
 }
 </script>
