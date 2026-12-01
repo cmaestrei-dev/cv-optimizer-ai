@@ -102,6 +102,7 @@ class Search:
     days: int = 1
     easy_apply: bool = True  # solo LinkedIn
     portal: str = "linkedin"
+    session: bool = False  # solo LinkedIn: si la búsqueda pública frena, buscar con la sesión del navegador del bot
 
     @property
     def geo_id(self) -> str:
@@ -210,7 +211,7 @@ def load(path: Path = CONFIG_FILE) -> Config:
             raise ConfigError(f"«portal» debe ser uno de: {', '.join(PORTALS)}.")
         search = Search(keywords=str(item.get("palabras", "")).strip(), place=str(item.get("lugar", "Colombia")),
                         days=int(item.get("dias", 1)), easy_apply=bool(item.get("solicitud_sencilla", True)),
-                        portal=portal)
+                        portal=portal, session=bool(item.get("sesion", False)) and portal == "linkedin")
         if not search.keywords:
             raise ConfigError("Cada [[busqueda]] necesita «palabras».")
         if not search.place.strip():

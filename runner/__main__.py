@@ -229,7 +229,9 @@ def _key(kind: str, portal: str) -> str:
 
 
 def _portal(name: str):
-    return {"linkedin": discover, "computrabajo": computrabajo, "magneto": magneto, "elempleo": elempleo}[name]
+    from runner import linkedin_jobs
+
+    return {"linkedin": linkedin_jobs.Source, "computrabajo": computrabajo, "magneto": magneto, "elempleo": elempleo}[name]
 
 
 PLATFORM_PORTAL = {"LinkedIn": "linkedin", "Computrabajo": "computrabajo", "Magneto": "magneto", "elempleo": "elempleo"}

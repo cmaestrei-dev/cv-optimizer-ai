@@ -48,7 +48,10 @@ que todavía no vio. Llegan ya analizadas, por ejemplo desde las alertas de empl
 exclusiones, compatibilidad mínima y topes. Lo que excluye o descarta queda «descartado» en la app con el motivo.
 
 Es la forma recomendada de recibir vacantes de LinkedIn: su búsqueda pública frena las peticiones (429) desde una
-IP de casa, y las alertas son un uso normal que no arriesga la cuenta. Para activarlo:
+IP de casa, y las alertas son un uso normal que no arriesga la cuenta. (Si aun así quieres buscar en LinkedIn, pon
+`sesion = true` en unas pocas `[[busqueda]]` de LinkedIn: cuando la pública frena, el bot lee la primera página de la
+búsqueda con «Solicitud sencilla» en su propio navegador, sin clics; es más actividad automatizada en tu cuenta, por
+eso pocas.) Para activar las alertas:
 
 1. En LinkedIn, crea alertas de empleo diarias para tus búsquedas.
 2. En la app, Bandeja → «Alertas por correo» → activar: te da una dirección de reenvío.
