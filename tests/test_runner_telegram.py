@@ -161,15 +161,17 @@ def test_the_round_settles_manuals_the_app_already_resolved(files, tmp_path):
     items = [{"id": "a", "url": unisys, "titulo": "Agente de Soporte", "empresa": "Unisys"},  # el bot la envió (lote)
              {"id": "b", "url": "https://x.co/2", "titulo": "Bilingüe", "empresa": "Unisys", "app": 12},  # descartada
              {"id": "c", "url": "https://x.co/3", "titulo": "SDET", "empresa": "Clara", "app": 13},  # sigue pendiente
-             {"id": "d", "url": "https://x.co/4", "titulo": "Post", "empresa": "AURA"}]  # sin postulación conocida
+             {"id": "d", "url": "https://x.co/4", "titulo": "Post", "empresa": "AURA"},  # sin postulación conocida
+             {"id": "e", "url": "https://kyndryl.wd5.myworkdayjobs.com/job/R-69649", "titulo": "Middleware", "empresa": "Kyndryl"}]
     telegram.MANUAL_FILE.write_text(json.dumps(items), encoding="utf-8")
     state = State(tmp_path / "e.json")
-    state.data["vigiladas"] = {"Unisys:REQ572465": {"url": unisys + "/", "app": 11}}
+    state.data["vigiladas"] = {"Unisys:REQ572465": {"url": unisys + "/", "app": 11},
+                               "Kyndryl:R-69649": {"url": "https://kyndryl.wd5.myworkdayjobs.com/job/R-69649", "estado": "cerrada"}}
 
     class Api:
         def get(self, path):
             return {"status": {"/applications/11": "postulada", "/applications/12": "descartada"}.get(path, "cv_generado")}
 
-    assert cli._settle_manuals(Api(), state) == 2
+    assert cli._settle_manuals(Api(), state) == 3  # también la que el bot vio cerrada (2026-12-01)
     assert [i["id"] for i in telegram.manual_items()] == ["c", "d"]
     assert cli._settle_manuals(Api(), state) == 0  # ya no están

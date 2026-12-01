@@ -843,7 +843,7 @@ def cmd_diario(_args) -> int:
         state = State(cfg.DATA_DIR / "estado.json")
         notice = f"Hoy: {state.today('enviadas')} enviadas y {state.today('preparadas')} preparadas.{failed}"
         if settled:
-            notice += f" Quité {settled} de /manuales: la app ya las tiene enviadas o descartadas."
+            notice += f" Quité {settled} de /manuales: ya enviadas, descartadas o cerradas."
         if companies := state.today(_key("enviadas", "empresas")):
             notice += f" Portales de empresas: {companies} enviadas."
         for portal, name in cfg.PORTALS.items():
@@ -879,10 +879,17 @@ def _settle_manuals(api: Api, state: State) -> int:
     2026-11-29 tenía 25, entre ellas la de Unisys que el bot ya había enviado y una descartada por exigir inglés."""
     from runner import telegram
 
-    apps = {v["url"].rstrip("/"): v["app"] for section in ("vistas", "vigiladas")
-            for v in state.data.get(section, {}).values() if isinstance(v, dict) and v.get("url") and v.get("app")}
+    records = [v for section in ("vistas", "vigiladas") for v in state.data.get(section, {}).values()
+               if isinstance(v, dict) and v.get("url")]
+    apps = {v["url"].rstrip("/"): v["app"] for v in records if v.get("app")}
+    # las que el bot vio cerradas (Workday «La página que busca no existe»): el 2026-12-01 quedaban 4 en /manuales
+    closed = {v["url"].rstrip("/") for v in records if v.get("estado") == "cerrada"}
     settled = []
     for item in telegram.manual_items():
+        if (item.get("url") or "").rstrip("/") in closed:
+            settled.append(item["id"])
+            print(f"/manuales: {item.get('titulo', '')[:60]} — {item.get('empresa', '')}: la oferta cerró; la quito de la lista.")
+            continue
         app_id = item.get("app") or apps.get((item.get("url") or "").rstrip("/"))
         if not app_id:
             continue
