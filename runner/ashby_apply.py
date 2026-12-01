@@ -44,7 +44,8 @@ _ENTRIES = """() => { const all = [...document.querySelectorAll('.ashby-applicat
   const label = x => { const l = x.id && document.querySelector('label[for="' + CSS.escape(x.id) + '"]');
                        return ((l ? l.innerText : '') || x.value || x.name || '').trim(); };
   return {index: i, title, required: !!(t && /_required/.test(t.className)), text: e.innerText.replace(/\\s+/g, ' ').slice(0, 300),
-          kind: file ? 'file' : radios.length ? 'radio' : boxes.length ? 'checkbox' : yesno.length ? 'yesno'
+          // «Yes»/«No» van en botones con una casilla escondida al lado: son de sí o no, no de casillas (Kraken, 2026-11-29)
+          kind: file ? 'file' : radios.length ? 'radio' : yesno.length ? 'yesno' : boxes.length ? 'checkbox'
                 : text ? (text.tagName === 'TEXTAREA' ? 'textarea' : text.type) : 'other',
           id: (file || text || radios[0] || boxes[0] || {}).id || '',
           autocomplete: !!(text && /autoc/i.test(text.className)),
@@ -167,8 +168,10 @@ def apply(page, offer_url: str, cv_pdf: Path, answerer: Answerer, *, submit: boo
         elif e["kind"] == "yesno":
             block.get_by_role("button", name=value, exact=True).first.click()
         elif e["kind"] in ("radio", "checkbox"):
-            target = e["ids"][e["options"].index(value)]
-            page.evaluate("id => document.getElementById(id).click()", target)
+            at = e["options"].index(value) if value in e["options"] else -1
+            if not 0 <= at < len(e["ids"]) or not e["ids"][at]:  # nunca un error de índice a mitad del formulario
+                return ApplyResult("error", f"No pude elegir «{value}» en «{e['title'][:60]}»")
+            page.evaluate("id => document.getElementById(id).click()", e["ids"][at])
         else:
             box = page.locator(f"[id='{e['id']}']") if e["id"] else block.locator("input, textarea").first
             box.scroll_into_view_if_needed()
