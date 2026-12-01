@@ -185,12 +185,16 @@ ASHBY_PAGE = f"""<html><body><h1>Frontend Engineer</h1><div id="form">
     <input type="radio" name="en" id="en-0" value="A1"><label for="en-0">A1 - Elementary</label>
     <input type="radio" name="en" id="en-1" value="A2"><label for="en-1">A2 - Pre Intermediate</label>
     <input type="radio" name="en" id="en-2" value="B1"><label for="en-2">B1 - Intermediate</label></fieldset>
+  {_entry("Have you used an Acme product in the last six months?",
+          '<input type="checkbox" style="display:none"><button type="button" onclick="used = this.textContent">Yes</button>'
+          '<button type="button" onclick="used = this.textContent">No</button>')}
   <fieldset><p>Do you agree to allow Acme to contact you about job opportunities for up to 2 years?</p>
     <input type="checkbox" id="future" name="I agree"><label for="future">I agree</label></fieldset>
   <iframe src="https://www.google.com/recaptcha/api2/bframe?k=x" style="visibility:hidden;width:400px;height:580px"></iframe>
   <button type="button" onclick="send()">Submit Application</button>
 </div>
 <script>
+  let used = null;  // como Kraken (2026-11-29): «Yes»/«No» en botones con una casilla escondida
   const loc = document.querySelector('.ashby-application-form-input-autocomplete');
   loc.addEventListener('input', () => {{
     const sug = document.getElementById('sug'); sug.innerHTML = '';
@@ -208,7 +212,7 @@ ASHBY_PAGE = f"""<html><body><h1>Frontend Engineer</h1><div id="form">
     const data = {{name: document.getElementById('_systemfield_name').value, email: document.getElementById('_systemfield_email').value,
       phone: document.getElementById('uuid-phone').value, location: loc.value, linkedin: document.getElementById('uuid-linkedin').value,
       why: document.getElementById('uuid-why').value, english: (document.querySelector('input[name=en]:checked') || {{}}).value,
-      future: document.getElementById('future').checked, cv: document.getElementById('_systemfield_resume').files[0].name}};
+      future: document.getElementById('future').checked, cv: document.getElementById('_systemfield_resume').files[0].name, used}};
     await fetch('/submit', {{method: 'POST', body: JSON.stringify(data)}});
     document.body.innerHTML = '<div class="ashby-application-form-success-container">Thank you for applying</div>';
   }}
@@ -221,7 +225,8 @@ class FakeAshby(FakeGreenhouse):
 
 
 def ashby_answerer(questions):
-    return {q.label: "A2" for q in questions if q.label == "English level"}
+    answers = {"English level": "A2", "Have you used an Acme product in the last six months?": "No"}
+    return {q.label: answers[q.label] for q in questions if q.label in answers}
 
 
 def test_ashby_fills_and_sends_leaving_the_future_contact_box_alone(chromium, cv):
@@ -234,6 +239,7 @@ def test_ashby_fills_and_sends_leaving_the_future_contact_box_alone(chromium, cv
     assert sent["location"] == "Cartagena, Bolívar, Colombia"  # la de Colombia, no la de España
     assert (sent["linkedin"], sent["why"], sent["english"], sent["cv"]) == (CONTACT["linkedin_url"], COVER, "A2", cv.name)
     assert sent["future"] is False  # «otras vacantes por 2 años»: opcional, no se marca
+    assert sent["used"] == "No"  # el botón, no la casilla escondida (antes: «list index out of range»)
 
 
 def test_ashby_dry_run_and_missing_answers_never_send(chromium, cv):
@@ -242,7 +248,8 @@ def test_ashby_dry_run_and_missing_answers_never_send(chromium, cv):
     dry = ashby.apply(page, ASHBY_URL, cv, ashby_answerer, submit=False, contact=CONTACT, overrides={}, cover=lambda: COVER)
     assert dry.status == "revisada" and fake.posts == []
     missing = ashby.apply(page, ASHBY_URL, cv, lambda qs: {}, submit=True, contact=CONTACT, overrides={})
-    assert missing.status == "saltada" and missing.unanswered == ["What excites you about joining Acme?", "English level"]
+    assert missing.status == "saltada" and missing.unanswered == [
+        "What excites you about joining Acme?", "English level", "Have you used an Acme product in the last six months?"]
     assert fake.posts == []
     assert ashby.application_url(ASHBY_URL) == ASHBY_URL + "/application"
 
