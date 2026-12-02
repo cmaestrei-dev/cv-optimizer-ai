@@ -57,15 +57,56 @@ def test_the_session_search_runs_only_when_the_public_one_is_blocked_and_allowed
         raise discover.BlockedError("LinkedIn frenó las peticiones (HTTP 429).")
 
     calls = []
+    card = discover.Card("4487941663", "Junior Software Engineer", "Sezzle", "Bogotá", None)
     monkeypatch.setattr(discover, "discover", blocked)
-    monkeypatch.setattr(linkedin_jobs, "discover_with_session", lambda q: calls.append(q.keywords) or ["tarjeta"])
+    monkeypatch.setattr(linkedin_jobs, "discover_with_session",
+                        lambda q, keep, max_texts: calls.append(q.keywords) or ([card], {card.job_id: "Texto de la oferta"}))
     with pytest.raises(discover.BlockedError):  # sin «sesion = true», la pausa de siempre
-        linkedin_jobs.Source.discover(Search("desarrollador", "Colombia", 1, True, "linkedin", False))
-    assert linkedin_jobs.Source.discover(Search("desarrollador", "Colombia", 1, True, "linkedin", True)) == ["tarjeta"]
+        linkedin_jobs.Source().discover(Search("desarrollador", "Colombia", 1, True, "linkedin", False))
+    source = linkedin_jobs.Source()
+    assert source.discover(Search("desarrollador", "Colombia", 1, True, "linkedin", True)) == [card]
     assert calls == ["desarrollador"]
+    # el texto ya leído con la sesión no va a la página pública (que también responde 429, 2026-12-01)
+    monkeypatch.setattr(discover, "posting_text", lambda c: (_ for _ in ()).throw(AssertionError("pública")))
+    assert source.posting_text(card) == "Texto de la oferta"
     monkeypatch.setattr(discover, "discover", lambda q: ["pública"])  # si la pública responde, no se abre el navegador
-    assert linkedin_jobs.Source.discover(Search("desarrollador", "Colombia", 1, True, "linkedin", True)) == ["pública"]
+    assert linkedin_jobs.Source().discover(Search("desarrollador", "Colombia", 1, True, "linkedin", True)) == ["pública"]
     assert calls == ["desarrollador"]
+
+
+def test_only_offers_that_pass_the_filters_are_opened_and_at_most_a_few(monkeypatch):
+    import contextlib
+    from types import SimpleNamespace
+
+    import playwright.sync_api
+
+    from runner import browser
+
+    cards = [discover.Card(str(4400000000 + n), f"Cargo {n}", "Acme", "Bogotá", None) for n in range(6)]
+    page = SimpleNamespace(set_default_timeout=lambda ms: None)
+    monkeypatch.setattr(playwright.sync_api, "sync_playwright", lambda: contextlib.nullcontext(None))
+    monkeypatch.setattr(browser, "open_context", lambda p: SimpleNamespace(pages=[page], close=lambda: None))
+    monkeypatch.setattr(linkedin_jobs, "search", lambda pg, q: cards)
+    monkeypatch.setattr(discover, "pause", lambda low=0, high=0: None)
+    opened = []
+    monkeypatch.setattr(linkedin_jobs, "read_description", lambda pg, job_id: opened.append(job_id) or f"texto {job_id}")
+    keep = lambda c: c.title != "Cargo 1"  # noqa: E731 — «Cargo 1» no pasa los filtros (p. ej. «senior»)
+    kept, texts = linkedin_jobs.discover_with_session(Search("x", "Colombia", 1, True, "linkedin", True), keep, max_texts=3)
+    assert opened == ["4400000000", "4400000002", "4400000003"]  # la excluida no se abre; solo 3
+    assert [c.title for c in kept] == ["Cargo 0", "Cargo 1", "Cargo 2", "Cargo 3"]  # 4 y 5 esperan a otra vuelta
+    assert set(texts) == set(opened)
+
+
+def test_the_description_follows_about_the_job(chromium):
+    page = chromium.new_page()
+    page.route("**/*", lambda route, request: route.abort())
+    body = "Buscamos desarrollador junior con React y Node. " * 8
+    page.set_content(f"<main><h1>Junior Developer</h1><section><h2>Acerca del empleo</h2><div><p>{body}</p></div></section>"
+                     "<section><h2>Personas con las que puedes hablar</h2></section></main>")
+    try:
+        assert page.evaluate(linkedin_jobs._DESCRIPTION_JS).startswith("Buscamos desarrollador junior con React")
+    finally:
+        page.close()
 
 
 def test_sesion_is_read_only_for_linkedin_searches(tmp_path, monkeypatch):

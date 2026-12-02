@@ -396,6 +396,9 @@ def cmd_buscar(args) -> int:
             if full(portal):
                 continue
             source = _portal(portal)
+            if portal == "linkedin":  # con sesión, solo se abren las ofertas que pasan los filtros
+                source = source(keep=lambda c: not state.seen(c.job_id) and not (
+                    _excluded(c, conf) or _not_included(c.title, conf) or _repeated(taken, c.company, c.title)))
             try:
                 cards = source.discover(search)
                 print(f"\n{name} · «{search.keywords}» en {search.place}: {len(cards)} vacantes")
@@ -1005,7 +1008,7 @@ def _linkedin_posts(api: Api | None, conf: cfg.Config, state: State, *, limit: i
                           f"{len(post.links)} enlace(s), ofertas de portales: {post.job_links or 'ninguna'}"
                           + (f" [omitida: {skip['estado']}]" if searched and (skip := _skip_post(post, conf)) else ""))
                     continue
-                record = (_skip_post(post, conf) if searched else None) or _handle_post(api, conf, post, who, state)
+                record = (_skip_post(post, conf) if searched else None) or _handle_post(api, conf, post, who, state, page=page)
                 if record is None:  # sin cupo de IA o la app ocupada: se retoma en la próxima vuelta
                     break
                 seen[activity] = {"cuando": datetime.now(UTC).isoformat(timespec="seconds"), "quien": who,
@@ -1051,7 +1054,7 @@ def _abroad(detail: dict, conf: cfg.Config) -> str:
     return f"es en {vacancy.get('location')} y no es remota" if _ABROAD.search(place) else ""
 
 
-def _handle_post(api: Api, conf: cfg.Config, post, who: str, state: State | None = None) -> dict | None:
+def _handle_post(api: Api, conf: cfg.Config, post, who: str, state: State | None = None, page=None) -> dict | None:
     """Pasa una publicación por la app. Devuelve qué se hizo (para el estado) o None si hay que reintentar luego."""
     from hashlib import sha256
 
@@ -1069,7 +1072,15 @@ def _handle_post(api: Api, conf: cfg.Config, post, who: str, state: State | None
                 card, text = discover.offer(linkedin.group(1))
             except (discover.BlockedError, OSError) as e:
                 card, text = None, ""
-                print(f"  · no pude leer {url} ({str(e)[:80]}); la app lo intenta")
+                if page is not None:  # la página pública también frena: con la sesión del navegador del bot
+                    from runner import linkedin_jobs
+
+                    try:
+                        card, text = linkedin_jobs.read_offer(page, linkedin.group(1))
+                    except discover.BlockedError:
+                        card, text = None, ""
+                if not text:
+                    print(f"  · no pude leer {url} ({str(e)[:80]}); la app lo intenta")
             if card and (reason := _excluded(card, conf) or _not_included(card.title, conf)):
                 print(f"  · {card.title} — {card.company}: omitida ({reason})")
                 skipped = skipped or reason

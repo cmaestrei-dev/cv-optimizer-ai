@@ -8,6 +8,7 @@ una verificación de LinkedIn se detiene (la búsqueda queda en pausa y la cuent
 """
 
 import time
+from collections.abc import Callable
 from urllib.parse import quote, urlencode
 
 from runner import discover as public  # «discover» es también el nombre del método de Source
@@ -64,34 +65,105 @@ def search(page, query: Search, *, wait: float = 8) -> list[Card]:
     return read_cards(page)
 
 
-def discover_with_session(query: Search) -> list[Card]:
-    """La primera página de resultados, con el navegador del bot (una apertura por búsqueda)."""
+MAX_TEXTS = 8  # ofertas que se abren por búsqueda (las que pasan los filtros); las demás esperan a otra vuelta
+
+# La descripción en la página de la oferta con sesión: lo que sigue a «Acerca del empleo» (o «About the job»).
+_DESCRIPTION_JS = """() => {
+    const heads = [...document.querySelectorAll('h1, h2, h3, h4, span, div')].filter(e => e.children.length === 0
+        && /^(Acerca del empleo|About the job)$/i.test((e.innerText || '').trim()));
+    for (const h of heads) {
+        let box = h.parentElement;
+        for (let i = 0; box && i < 4 && (box.innerText || '').trim().length < 200; i++) box = box.parentElement;
+        const text = (box && box.innerText || '').replace(/^\\s*(Acerca del empleo|About the job)\\s*/i, '').trim();
+        if (text.length >= 200) return text;
+    }
+    return '';
+}"""
+
+
+def read_description(page, job_id: str, *, wait: float = 4) -> str:
+    """El texto de una oferta, abierto con la sesión del bot (la página pública también responde 429; 2026-12-01)."""
+    from runner.linkedin_posts import challenged
+
+    page.goto(f"https://www.linkedin.com/jobs/view/{job_id}/", wait_until="domcontentloaded")
+    time.sleep(wait)
+    if challenged(page):
+        raise BlockedError("LinkedIn pidió iniciar sesión o una verificación al abrir una oferta")
+    more = page.get_by_role("button", name=re_more()).first
+    if more.count():  # «… más»: el texto completo
+        try:
+            more.click(timeout=3000)
+            time.sleep(0.8)
+        except Exception:  # noqa: BLE001 — sin el «más» queda el texto visible
+            pass
+    return page.evaluate(_DESCRIPTION_JS) or ""
+
+
+def read_offer(page, job_id: str) -> tuple[Card | None, str]:
+    """Cargo, empresa y texto de una oferta con la sesión del bot. El título de la página es «Cargo | Empresa | LinkedIn»
+    (para las enlazadas en publicaciones, cuya página pública también responde 429)."""
+    text = read_description(page, job_id)
+    parts = [x.strip() for x in (page.title() or "").split("|")]
+    if not text or len(parts) < 2:
+        return None, text
+    return Card(job_id, parts[0], parts[1] if parts[1] != "LinkedIn" else "", "", None), text
+
+
+def re_more():
+    import re
+
+    return re.compile(r"^(… ?más|ver más|mostrar más|… ?more|see more|show more)$", re.I)
+
+
+def discover_with_session(query: Search, keep: Callable[[Card], bool] = lambda card: True,
+                          max_texts: int = MAX_TEXTS) -> tuple[list[Card], dict[str, str]]:
+    """La primera página de resultados con el navegador del bot y, de las que pasan `keep` (los filtros del bot), el
+    texto de hasta `max_texts`. Devuelve las tarjetas (las que no pasan, para que el bot las marque; las que pasan,
+    solo si se leyó su texto) y los textos por id."""
     from playwright.sync_api import sync_playwright
 
     from runner import browser
 
+    texts: dict[str, str] = {}
+    kept: list[Card] = []
     with sync_playwright() as p:
         context = browser.open_context(p)
         try:
             page = context.pages[0] if context.pages else context.new_page()
             page.set_default_timeout(60_000)
-            return search(page, query)
+            for card in search(page, query):
+                if not keep(card):
+                    kept.append(card)
+                    continue
+                if len(texts) >= max_texts:
+                    continue  # otra vuelta: no se marca como vista
+                public.pause(2, 4)
+                if text := read_description(page, card.job_id):
+                    texts[card.job_id] = text
+                    kept.append(card)
         finally:
             context.close()
+    return kept, texts
 
 
 class Source:
-    """El portal «linkedin» del bot: la búsqueda pública y, si frena y la búsqueda lo permite, la de la sesión."""
+    """El portal «linkedin» del bot: la búsqueda pública y, si frena y la búsqueda lo permite, la de la sesión, que
+    también lee el texto de las ofertas que pasan los filtros (`keep`)."""
 
-    @staticmethod
-    def discover(query: Search) -> list[Card]:
+    def __init__(self, keep: Callable[[Card], bool] = lambda card: True, max_texts: int = MAX_TEXTS):
+        self.keep, self.max_texts, self.texts = keep, max_texts, {}
+
+    def discover(self, query: Search) -> list[Card]:
         try:
             return public.discover(query)
         except BlockedError:
             if not query.session:
                 raise
-            return discover_with_session(query)
+            cards, texts = discover_with_session(query, self.keep, self.max_texts)
+            self.texts.update(texts)
+            return cards
 
-    @staticmethod
-    def posting_text(card: Card) -> str:
+    def posting_text(self, card: Card) -> str:
+        if card.job_id in self.texts:
+            return self.texts[card.job_id]
         return public.posting_text(card)
