@@ -1206,6 +1206,7 @@ export interface components {
         Body_import_cv_profile_import_post: {
             /**
              * File
+             * Format: binary
              * @description CV o PDF de LinkedIn
              */
             file: string;

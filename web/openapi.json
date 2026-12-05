@@ -3316,6 +3316,7 @@
     "properties": {
      "file": {
       "type": "string",
+      "format": "binary",
       "contentMediaType": "application/octet-stream",
       "title": "File",
       "description": "CV o PDF de LinkedIn"
