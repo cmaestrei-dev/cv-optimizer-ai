@@ -350,7 +350,10 @@ contacto, sube el CV de la vacante y responde las preguntas de la empresa con tu
 ciudad) y la app: las de ensayo («¿Por qué Clara?», «What excites you…») las escribe la app en el idioma de la pregunta,
 con hechos de tu perfil y verificadas. Las preguntas opcionales quedan vacías y la casilla de «otras vacantes por 2
 años» sin marcar. Tienen reCAPTCHA invisible: el bot no lo toca; si aparece un reto o piden un código del correo, la
-vacante te llega a ti.
+vacante te llega a ti. En Greenhouse, «Location (City)» se elige entre las sugerencias con la ciudad de tu perfil; si
+piden un archivo aparte del CV (p. ej. el certificado de notas), la vacante te llega con las respuestas listas; y una
+aspiración en dólares solo se responde con una cifra del banco que nombre esa moneda (`"salary expectation (in us
+dollars)" = "2000"`), nunca con la de pesos. Solo cuenta como enviada con la página de confirmación de Greenhouse.
 **Teamtailor sí**: su formulario no pide cuenta ni captcha. Con `postular = true` en su `[[vigilar]]`, en cada vuelta el bot
 postula solo a las que llegan a la compatibilidad mínima (hasta 10 por vuelta): responde las preguntas de la empresa con
 tu banco y tu perfil, usa tu nombre, correo y teléfono del perfil de la app, sube el CV de esa vacante y marca solo el
