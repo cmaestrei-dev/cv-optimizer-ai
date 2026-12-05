@@ -23,7 +23,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from runner.answers import bank_answer, bot_check, negative, pick_option
+from runner.answers import bank_answer, bot_check, negative, normalize, pick_option
 from runner.linkedin import ApplyResult, Question
 from runner.teamtailor_apply import _split_name
 
@@ -44,6 +44,7 @@ def challenge(page) -> bool:
 DONE = re.compile(r"thank you for (applying|your application|your interest)|application (has been )?(submitted|received)|"
                   r"gracias por (postularte|tu postulaci|aplicar)|hemos recibido tu", re.I)
 CODE = re.compile(r"security code|verification code|c[oó]digo de (seguridad|verificaci)", re.I)
+LOCATION = "#candidate-location"  # «Location (City)»: buscador de lugares que solo acepta una sugerencia elegida
 # Preguntas que salen del perfil, no de la IA.
 _LINKEDIN = re.compile(r"linked\s*in", re.I)
 _GITHUB = re.compile(r"git\s*hub", re.I)
@@ -174,6 +175,42 @@ def _country(contact: dict) -> str:
     return (contact.get("city") or "").split(",")[-1].strip() or "Colombia"
 
 
+def _location(page, contact: dict) -> bool:
+    """«Location (City)» (Sezzle, 2026-12-05): no está entre las preguntas de la API y es un buscador de lugares que
+    solo guarda una sugerencia elegida. Se escribe la ciudad del perfil y se elige la sugerencia que la nombra (con su
+    país, si el perfil lo dice). True si quedó elegida o si el formulario no la pide."""
+    box = page.locator(f"{FORM} {LOCATION}")
+    if not box.count() or _chosen(page, LOCATION[1:]):
+        return True
+    parts = [p.strip() for p in (contact.get("city") or "").split(",") if p.strip()]
+    if not parts:
+        return False
+    word, country = normalize(parts[0]).split()[0], normalize(parts[-1]) if len(parts) > 1 else ""
+    box.scroll_into_view_if_needed()
+    box.click()
+    box.fill(parts[0])
+    for _ in range(12):
+        time.sleep(0.8)
+        texts = [normalize(t) for t in page.locator(".select__option").all_inner_texts()]
+        named = [i for i, t in enumerate(texts) if word in t]
+        best = [i for i in named if country in texts[i]] or named
+        if best:
+            page.locator(".select__option").nth(best[0]).click()
+            time.sleep(0.5)
+            return bool(_chosen(page, LOCATION[1:]))
+    page.keyboard.press("Escape")
+    return False
+
+
+def _sent(page) -> bool:
+    """¿Lo confirmó Greenhouse? Su página de confirmación, o el agradecimiento ya sin el formulario. La descripción de
+    la oferta puede decir lo mismo mientras el formulario pide un código (Sezzle, 2026-12-05: «Application submitted
+    (you are here)» en los pasos del proceso), así que con el formulario a la vista no hay confirmación."""
+    if "/confirmation" in page.url:
+        return True
+    return not page.locator(f"{FORM}:visible").count() and bool(DONE.search(page.inner_text("body")))
+
+
 def apply(page, offer_url: str, cv_pdf: Path, answerer: Answerer, *, submit: bool, contact: dict,
           overrides: dict[str, str], cover: Callable[[], str] | None = None,
           fetcher: Callable[[str, str], dict | None] = fetch) -> ApplyResult:
@@ -203,11 +240,17 @@ def apply(page, offer_url: str, cv_pdf: Path, answerer: Answerer, *, submit: boo
             value = option if option and not (negative(option) and not value.lower().startswith("no")) else ""
         if value:
             answers[f.name] = value
-        elif f.required:
+        elif f.required and f.kind != "input_file":  # un archivo no es una pregunta para el banco (ver abajo)
             missing.append(f.label)
     if missing:
         return ApplyResult("saltada", "Preguntas de la empresa sin respuesta en tu banco ni en tu perfil", unanswered=missing)
     prepared = {f.label: answers[f.name] for f in fields if f.name in answers}
+    # Un archivo obligatorio aparte del CV (Sezzle, 2026-12-05: el certificado de notas): el bot no lo tiene ni lo
+    # inventa, y sin él Greenhouse no recibe el formulario. La persona la envía con el CV y las respuestas listas.
+    if files := [f.label for f in fields if f.required and f.kind == "input_file"]:
+        return ApplyResult("saltada", "El formulario pide un archivo que el bot no tiene: " + "; ".join(files),
+                           follow_up=f"Pide un archivo que el bot no tiene ({'; '.join(files)}): postúlate tú con el CV "
+                                     "adjunto y ese archivo.", answers=prepared)
 
     page.goto(offer_url.split("#")[0], wait_until="domcontentloaded")
     time.sleep(4)
@@ -224,6 +267,9 @@ def apply(page, offer_url: str, cv_pdf: Path, answerer: Answerer, *, submit: boo
             box.fill(value)
     if page.locator(f"{FORM} #country").count() and not _chosen(page, "country"):
         _select(page, "country", _country(contact))
+    city_required = page.locator(f"{FORM} {LOCATION}[aria-required=true]").count() > 0
+    if not _location(page, contact) and city_required:
+        return ApplyResult("error", "No pude elegir tu ciudad en «Location (City)»")
 
     upload = page.locator(f"{FORM} input[type=file]#resume")
     if not upload.count():
@@ -258,6 +304,7 @@ def apply(page, offer_url: str, cv_pdf: Path, answerer: Answerer, *, submit: boo
         .map(e => { const l = document.querySelector('label[for="' + e.id + '"]');
                     return l ? l.innerText.replace(/\\*/g, '').trim() : e.id; })""")
     selects = [("country", "Country")] if page.locator(f"{FORM} #country").count() else []
+    selects += [(LOCATION[1:], "Location (City)")] if city_required else []
     selects += [(f.name, f.label) for f in fields if f.required and f.kind.startswith("multi_value")]
     empty += [label for name, label in selects if not _chosen(page, name)]
     if empty:
@@ -271,10 +318,9 @@ def apply(page, offer_url: str, cv_pdf: Path, answerer: Answerer, *, submit: boo
         if challenge(page):
             return ApplyResult("verificacion", "Al enviar, Greenhouse pidió una verificación (captcha): postúlate tú con el CV "
                                                "adjunto y las respuestas de abajo", answers=prepared)
-        text = page.inner_text("body")
-        if "confirmation" in page.url or DONE.search(text):
+        if _sent(page):
             return ApplyResult("enviada", "Confirmada por Greenhouse", answers=prepared)
-        if CODE.search(text):  # su filtro antispam: el bot no lee ese código (sería eludir la detección de bots)
+        if CODE.search(page.inner_text("body")):  # su filtro antispam: el bot no lee ese código (sería eludir la detección de bots)
             return ApplyResult("verificacion", "Greenhouse pide verificar tu correo con un código (su filtro antispam): "
                                                "abre la oferta, llénala con el CV adjunto y las respuestas de abajo, y "
                                                "escribe el código que te llegue", answers=prepared)

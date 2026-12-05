@@ -498,6 +498,27 @@ class TestAnswerer:
         assert answer(intern, Question("text", label, True, "", [], [], True)) == {}  # número obligatorio: sin cifra, se salta
         assert answer(intern, Question("textarea", label, True, "", [], []))[label].startswith("A convenir")
 
+    def test_a_salary_in_dollars_never_gets_the_pesos(self):
+        # Caso real (Sezzle, 2026-12-05): «What is your monthly GROSS salary expectation (in US Dollars)?» con el rango
+        # en dólares iba a salir 3000000 (la cifra por defecto en pesos), aunque el banco tuviera la de dólares.
+        from runner.linkedin import Question
+
+        label = "What is your monthly GROSS salary expectation (in US Dollars)?"
+        vacancy = {"role": "Junior Software Engineer", "vacancy_text": "The salary range is $1,500 - $2,700 per month (USD)"}
+        api = SimpleNamespace(post=lambda path, body: [], get=lambda path: vacancy)
+        question = Question("text", label, True, "", [], [])
+        pesos = cfg.Config(api="https://x", token="t", answers={"aspiracion salarial|salario|salary": "3000000"})
+        assert cli._answerer(api, pesos, 1)([question]) == {}  # sin cifra en dólares: espera a la persona
+        assert not cli._answerable(label, pesos)  # y no se reintenta por la cifra en pesos
+        dollars = cfg.Config(api="https://x", token="t", answers={"aspiracion salarial|salario|salary": "3000000",
+                                                                 "salary expectation (in us dollars)": "2000"})
+        assert cli._answerer(api, dollars, 1)([question]) == {label: "2000"}
+        assert cli._answerable(label, dollars)
+        from runner import answers as answers_mod
+
+        assert answers_mod.asks_expected_salary("What are your monthly pay expectations in Colombian Pesos?")
+        assert not answers_mod.foreign_currency("What are your monthly pay expectations in Colombian Pesos?")
+
     def test_si_picks_a_favorable_option_when_si_does_not_fit(self):
         # 2026-11-21: «¿Cuál es tu nivel de experiencia con React…?» (Básico/Intermedio/Avanzado) quedaba sin respuesta.
         from runner.linkedin import Question

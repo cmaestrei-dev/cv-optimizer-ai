@@ -71,6 +71,7 @@ GH_PAGE = f"""<html><body><h1>SDET</h1><form id="application-form">
   <label for="email">Email*</label><input id="email" aria-required="true">
   {_select("country", "Country")}
   <label for="phone">Phone*</label><input id="phone" type="tel" aria-required="true">
+  {_select("candidate-location", "Location (City)")}
   <div><button type="button">Attach</button><input type="file" id="resume" class="visually-hidden"><span id="resume-name"></span></div>
   <label for="question_1">LinkedIn Profile*</label><input id="question_1" aria-required="true">
   {_select("question_2", "English Level")}
@@ -81,12 +82,17 @@ GH_PAGE = f"""<html><body><h1>SDET</h1><form id="application-form">
   <button type="button" onclick="send()">Submit application</button>
 </form>
 <script>
-  const OPTIONS = {{country: ['Colombia', 'Chile'], question_2: ['Basic', 'Intermediate']}};
+  const OPTIONS = {{country: ['Colombia', 'Chile'], question_2: ['Basic', 'Intermediate'],
+                   'candidate-location': ['Cartago, Valle del Cauca, Colombia', 'Cartagena, Murcia, España',
+                                          'Cartagena, Bolívar, Colombia']}};
+  // Como el buscador de lugares de Google: sugiere por la primera palabra, no por el texto exacto.
+  const fits = (id, o, v) => id === 'candidate-location' ? o.toLowerCase().includes(v.toLowerCase().split(/[ ,]/)[0])
+                                                         : o.toLowerCase().startsWith(v.toLowerCase());
   for (const id in OPTIONS) {{
     const box = document.getElementById(id), ctl = box.closest('.select__control');
     box.addEventListener('input', () => {{
       ctl.querySelectorAll('.select__option').forEach(o => o.remove());
-      OPTIONS[id].filter(o => o.toLowerCase().startsWith(box.value.toLowerCase())).forEach(o => {{
+      OPTIONS[id].filter(o => fits(id, o, box.value)).forEach(o => {{
         const d = document.createElement('div'); d.className = 'select__option'; d.textContent = o;
         d.onclick = () => {{ let s = ctl.querySelector('.select__single-value');
           if (!s) {{ s = document.createElement('div'); s.className = 'select__single-value'; ctl.appendChild(s); }}
@@ -132,6 +138,44 @@ def test_greenhouse_fills_and_sends_with_this_vacancys_cv(chromium, cv):
     assert (sent["country"], sent["phone"], sent["resume"]) == ("Colombia", "+57 300 000 0000", cv.name)
     assert (sent["question_1"], sent["question_2"], sent["question_3"]) == (CONTACT["linkedin_url"], "Basic", COVER)
     assert sent["question_4"] == CONTACT["github_url"] and sent["question_5"] == ""  # lo opcional que no es del perfil, vacío
+    assert sent["candidate-location"] == "Cartagena, Bolívar, Colombia"  # la sugerencia de su ciudad y su país
+
+
+def test_greenhouse_does_not_send_without_the_city(chromium, cv):
+    # «Location (City)» (Sezzle, 2026-12-05) no viene en la API y solo guarda una sugerencia elegida: sin ella no se envía.
+    fake = FakeGreenhouse(GH_PAGE.replace("'Cartagena, Bolívar, Colombia'", "'Barranquilla, Atlántico, Colombia'")
+                                 .replace("'Cartagena, Murcia, España',", ""))
+    page = open_page(chromium, "job-boards.greenhouse.io", fake.handle)
+    result = gh.apply(page, GH_URL, cv, gh_answerer, submit=True, contact=CONTACT, overrides={}, cover=lambda: COVER,
+                      fetcher=lambda board, job: GH_API)
+    assert result.status == "error" and "Location (City)" in result.detail and fake.posts == []
+
+
+def test_greenhouse_does_not_take_the_offers_own_words_for_a_confirmation(chromium, cv):
+    # Caso real (Sezzle, 2026-12-05): los pasos del proceso en la descripción dicen «Application submitted (you are here)»
+    # y, al enviar, el formulario siguió a la vista pidiendo el código del correo. El bot lo dio por enviado.
+    steps = "<h1>SDET</h1><ul><li>Application submitted (you are here)</li><li>Coding assessment</li></ul>"
+    code = ("document.getElementById('application-form').insertAdjacentHTML('beforeend', "
+            "'<p>A verification code was sent to your email. Enter the 8-character code</p><input maxlength=1>');")
+    fake = FakeGreenhouse(GH_PAGE.replace("<h1>SDET</h1>", steps)
+                                 .replace("document.body.innerHTML = '<h1>Thank you for applying!</h1>';", code))
+    page = open_page(chromium, "job-boards.greenhouse.io", fake.handle)
+    result = gh.apply(page, GH_URL, cv, gh_answerer, submit=True, contact=CONTACT, overrides={}, cover=lambda: COVER,
+                      fetcher=lambda board, job: GH_API)
+    assert result.status == "verificacion" and "código" in result.detail
+
+
+def test_greenhouse_hands_over_a_form_that_needs_another_file(chromium, cv):
+    # Caso real (Sezzle, 2026-12-05): la práctica exige el certificado de notas. El bot no lo tiene: la persona la envía
+    # con el CV y las respuestas ya preparadas, sin que el bot abra el formulario.
+    transcripts = {"label": "Please upload a copy of your unofficial university transcripts.", "required": True,
+                   "fields": [{"name": "question_9", "type": "input_file"}]}
+    fake = FakeGreenhouse()
+    page = open_page(chromium, "job-boards.greenhouse.io", fake.handle)
+    result = gh.apply(page, GH_URL, cv, gh_answerer, submit=True, contact=CONTACT, overrides={}, cover=lambda: COVER,
+                      fetcher=lambda board, job: {"questions": GH_API["questions"] + [transcripts]})
+    assert result.status == "saltada" and "transcripts" in result.follow_up and fake.posts == []
+    assert result.answers["English Level"] == "Basic" and not result.unanswered  # no es una pregunta para el banco
 
 
 def test_greenhouse_dry_run_missing_answers_and_closed_offers_never_send(chromium, cv):

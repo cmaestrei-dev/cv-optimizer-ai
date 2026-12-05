@@ -251,13 +251,22 @@ INTERNSHIP_SALARY = 1_750_000
 _EXPECTED = ("aspiracion salari", "expectativa salari", "pretension salari", "salario esperado", "salario deseado",  # «salaria»: errata real
              "aspiracion economica", "expectativa economica", "cuanto esperas ganar", "cuanto aspiras", "expected salary",
              "salary expectation", "desired salary", "expectativa de honorarios", "honorarios mensuales",
-             "aspiracion de honorarios")  # contratos por prestación de servicios
+             "aspiracion de honorarios",  # contratos por prestación de servicios
+             "pay expectation", "compensation expectation")  # Sezzle (2026-12-05): «monthly pay expectations»
 _INTERNSHIP = re.compile(r"\b(practicante|practica|pasante|pasantia|aprendiz|intern|internship|trainee|estudiante en practica)\b")
 # Cifras en pesos: «$2.500.000», «2500000 COP», «3 millones», «2,8 a 3,2 millones». Solo cuentan si llevan moneda o si
 # van justo después de una palabra de sueldo: las ofertas hablan de «11.000.000 de transacciones» o de teléfonos.
 _MONEY = re.compile(r"(?<![\d.,])(\$\s*|cop\s*)?(\d{1,3}(?:[.,]\d{3}){1,2}|\d{7,8})(?![\d.,]*\d)(\s*(?:cop|pesos))?"
                     r"|(?<![\d.,])(\d+(?:[.,]\d+)?)\s*(?:(?:a|y|-|–)\s*(\d+(?:[.,]\d+)?)\s*)?millones")
 _PAY = re.compile(r"(salari|sueldo|remuneraci|asignaci|compensaci|ingreso|pago mensual|salary|rango)")
+
+
+# Una aspiración en otra moneda (Sezzle, 2026-12-05: «salary expectation (in US Dollars)»): la cifra en pesos no sirve.
+_FOREIGN = re.compile(r"\b(usd|u\.?s\.? dollars?|dollars?|dolares|eur|euros?)\b|\bus ?\$")
+
+
+def foreign_currency(question: str) -> bool:
+    return bool(_FOREIGN.search(normalize(question)))
 
 
 def asks_expected_salary(question: str) -> bool:

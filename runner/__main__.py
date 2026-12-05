@@ -504,7 +504,13 @@ def _answerer(api: Api, conf: cfg.Config, application_id: int, *, units: bool = 
             if answers.bot_check(q.label):  # «¿Postulas con un programa automático?»: nunca se responde
                 continue
             if answers.asks_expected_salary(q.label):  # nunca la cifra fija del banco en una práctica
-                if (value := salary(q)) is not None:
+                if answers.foreign_currency(q.label):
+                    # «in US Dollars» (Sezzle, 2026-12-05): la cifra en pesos no sirve. Solo una del banco que nombre esa
+                    # moneda; si no hay, la vacante espera a la persona.
+                    in_currency = {k: v for k, v in conf.answers.items() if answers.foreign_currency(k)}
+                    if (value := answers.bank_answer(q.label, in_currency)) is not None:
+                        out[q.label] = value
+                elif (value := salary(q)) is not None:
                     out[q.label] = value
                 continue
             value = answers.bank_answer(q.label, conf.answers)
@@ -560,7 +566,10 @@ def _answerable(q: str, conf: cfg.Config, extra: dict | None = None) -> bool:
 
     if answers.bot_check(q):  # nunca: esa vacante la envía la persona
         return False
-    if answers.bank_answer(q, {**conf.answers, **(extra or {})}) is not None:
+    bank = {**conf.answers, **(extra or {})}
+    if answers.asks_expected_salary(q) and answers.foreign_currency(q):  # en dólares, solo una cifra en esa moneda
+        bank = {k: v for k, v in bank.items() if answers.foreign_currency(k)}
+    if answers.bank_answer(q, bank) is not None:
         return True
     return conf.no_evidence == "si" and (answers.asks_experience(q) or answers.is_years(q))
 
