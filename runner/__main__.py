@@ -681,13 +681,21 @@ def _apply_portal(page, portal: str, pending, *, conf: cfg.Config, api: Api, sta
         print(f"\n· {v.get('url')}  (compatibilidad {v.get('puntaje')})")
         answerer = _answerer(api, conf, v["app"], units=portal != "linkedin", quota=quota)
         module = importlib.import_module("runner.linkedin" if portal == "linkedin" else f"runner.{portal}_apply")
-        if portal == "linkedin":
-            result = module.apply(page, v["url"], Path(v["cv"]), answerer, submit=submit, shots=cfg.DATA_DIR / "capturas")
-        elif portal == "computrabajo":
-            result = module.apply(page, v["url"], Path(v["cv"]), answerer, submit=submit,
-                                  general=Path(conf.general_cvs[portal]), uploaded=state.data.setdefault(f"pdfs_{portal}", []))
-        else:  # magneto, elempleo
-            result = module.apply(page, v["url"], Path(v["cv"]), answerer, submit=submit)
+        try:
+            if portal == "linkedin":
+                result = module.apply(page, v["url"], Path(v["cv"]), answerer, submit=submit, shots=cfg.DATA_DIR / "capturas")
+            elif portal == "computrabajo":
+                result = module.apply(page, v["url"], Path(v["cv"]), answerer, submit=submit, general=Path(conf.general_cvs[portal]),
+                                      uploaded=state.data.setdefault(f"pdfs_{portal}", []))
+            else:  # magneto, elempleo
+                result = module.apply(page, v["url"], Path(v["cv"]), answerer, submit=submit)
+        except Exception as e:  # noqa: BLE001 — una oferta que falla no tumba las demás ni los otros portales (2026-12-09)
+            import traceback
+
+            from runner.linkedin import ApplyResult
+
+            traceback.print_exc()
+            result = ApplyResult("error", f"Falló al postular ({type(e).__name__}): {str(e).splitlines()[0][:150] if str(e) else ''}")
         print(f"  → {result.status}{': ' + result.detail if result.detail else ''}")
         if result.unanswered:
             print("    Sin respuesta (agrégalas a [respuestas] o a tu perfil):", "; ".join(result.unanswered[:4]))
