@@ -700,6 +700,32 @@ def test_linkedin_jobs_without_easy_apply_go_to_telegram_with_their_cv(tmp_path,
     assert state.data["vistas"]["111"]["estado"] == "externa"
 
 
+def test_one_offer_that_breaks_does_not_stop_the_others(tmp_path, monkeypatch):
+    # Caso real (2026-12-09): en una oferta de LinkedIn la ventana de «Solicitud sencilla» se cerró sola, el bot la
+    # esperó 90 s y el TimeoutError tumbó la postulación entera: Computrabajo, Magneto y elempleo quedaron en 0.
+    from runner import linkedin
+    from runner.linkedin import ApplyResult
+
+    def fake_apply(page, url, cv, answerer, *, submit, shots):
+        if url.endswith("/111"):
+            raise TimeoutError("Locator.inner_text: Timeout 90000ms exceeded.")
+        return ApplyResult("enviada")
+
+    monkeypatch.setattr(linkedin, "apply", fake_apply)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    cv = tmp_path / "cv.pdf"
+    cv.write_bytes(b"%PDF-1.4")
+    state = State(tmp_path / "estado.json")
+    for job in ("111", "222"):
+        state.mark(job, "preparada", portal="linkedin", app=7, url=f"https://www.linkedin.com/jobs/view/{job}", cv=str(cv),
+                   cv_id=3, puntaje=72)
+    api = SimpleNamespace(get=lambda path: {}, post=lambda path, body: {"status": "postulada"})
+    conf = cfg.Config(api="https://x", token="t", pause_seconds=(30, 30))
+    cli._apply_portal(None, "linkedin", cli._pending(state, "linkedin"), conf=conf, api=api, state=state, submit=True, limit=0)
+    assert state.data["vistas"]["111"]["estado"] == "preparada"  # se reintenta en la próxima vuelta
+    assert state.data["vistas"]["222"]["estado"] == "enviada"
+
+
 def test_vacancies_in_other_languages_are_skipped_unless_in_the_home_country(tmp_path):
     vacancies = {
         1: {"vacancy": {"language": "en", "location": "Fort Worth, Texas, Estados Unidos"}, "vacancy_text": "Data Analyst"},

@@ -138,3 +138,16 @@ def test_a_field_answer_limit_is_not_the_daily_limit(page):
     assert linkedin._limit_notice(page) == ""
     page.set_content("<main><div role='alert'>Has alcanzado el límite de solicitudes de hoy.</div></main>")
     assert linkedin._limit_notice(page)
+
+
+def test_a_dialog_that_closes_by_itself_is_checked_on_the_offer_not_awaited(page, cv, tmp_path):
+    # Caso real (2026-12-09): tras «Siguiente» la ventana desapareció y el bot esperó 90 s a que volviera (TimeoutError).
+    # Ahora mira la página de la vacante: aquí no quedó postulada, así que es un error de esa oferta, sin esperas.
+    closing = tmp_path / "se_cierra.html"
+    closing.write_text(FIXTURE.read_text(encoding="utf-8").replace(
+        '<button onclick="go(1)">Siguiente</button>', '<button onclick="document.getElementById(\'dlg\').hidden = true">Siguiente</button>'),
+        encoding="utf-8")
+    page.set_default_timeout(5_000)
+    result = linkedin.apply(page, closing.as_uri(), cv, answerer, submit=True)
+    assert result.status == "error" and "se cerró sola en el paso 1" in result.detail
+    assert page.evaluate("window.sent") is False

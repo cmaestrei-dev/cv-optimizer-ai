@@ -119,6 +119,18 @@ def _applied(page) -> bool:
                 or page.get_by_text(re.compile(r"^(Postulado|Solicitado|Applied|Solicitud enviada)\b")).count())
 
 
+def _closed(page, job_url: str, step: int) -> ApplyResult:
+    """La ventana de «Solicitud sencilla» desapareció tras «Siguiente» (2026-12-09: el bot la esperó 90 s y el error
+    tumbó la postulación de todos los portales). La página de la vacante dice si quedó enviada."""
+    if page.get_by_text(SENT).count() or _applied(page):
+        return ApplyResult("enviada", "Confirmada al cerrarse la ventana")
+    page.goto(job_url, wait_until="domcontentloaded")
+    time.sleep(5)
+    if _applied(page):
+        return ApplyResult("enviada", "Confirmada en la página de la vacante")
+    return ApplyResult("error", f"La ventana de la solicitud se cerró sola en el paso {step + 1}")
+
+
 def _nav_button(dialog):
     return dialog.get_by_role("button", name=NAV).last
 
@@ -341,6 +353,8 @@ def apply(page, job_url: str, cv_pdf: Path, answerer: Answerer, *, submit: bool,
         before = dialog.inner_text()[:400]
         nav.click()
         time.sleep(3)
+        if not dialog.count():
+            return _closed(page, job_url, step)
         if dialog.inner_text()[:400] == before and _nav_button(dialog).inner_text().strip() == label:
             problems = [q.label for q in _missing(_questions(dialog))]
             _discard(page)
