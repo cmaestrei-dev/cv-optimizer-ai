@@ -413,7 +413,16 @@ def cmd_buscar(args) -> int:
                         print(f"  · {card.title} — {card.company}: omitida ({reason})")
                         continue
                     discover.pause()
-                    text = source.posting_text(card)
+                    try:
+                        text = source.posting_text(card)
+                    except discover.BlockedError:
+                        raise  # el portal frenó: pausa de la búsqueda, como siempre
+                    except Exception as e:  # noqa: BLE001 — una oferta que no se lee no corta la búsqueda (2026-12-13)
+                        gone = getattr(e, "code", None) in (404, 410)  # la quitaron entre la lista y la lectura
+                        print(f"  ✗ {card.title}: no se pudo leer la oferta ({'ya no existe' if gone else type(e).__name__})")
+                        if gone:
+                            state.mark(card.job_id, "sin_texto", portal=portal)
+                        continue  # cualquier otro error: se reintenta en la próxima vuelta
                     if not text:
                         state.mark(card.job_id, "sin_texto", portal=portal)
                         continue
