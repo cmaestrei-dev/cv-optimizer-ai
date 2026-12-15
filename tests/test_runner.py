@@ -268,6 +268,22 @@ class TestRun:
         assert cli.main(["buscar"]) == 0
         assert capsys.readouterr().out.count("LinkedIn: búsqueda en pausa hasta") == 1
 
+    def test_an_offer_removed_before_reading_does_not_stop_the_search(self, bot, monkeypatch, capsys):
+        # Caso real (Computrabajo, 2026-12-13): una oferta de la lista ya no existía al leerla (HTTP 404) y el error cortó
+        # la búsqueda entera, también la de los portales que seguían.
+        import urllib.error
+
+        def posting_gone(url, **k):
+            if "/jobPosting/" in url:
+                raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+            return SEARCH_HTML
+
+        monkeypatch.setattr(discover, "fetch", posting_gone)
+        assert cli.main(["buscar"]) == 0
+        assert "no se pudo leer la oferta (ya no existe)" in capsys.readouterr().out
+        state = json.loads((bot[2] / "estado.json").read_text())
+        assert state["vistas"]["4012345678"]["estado"] == "sin_texto"  # no se vuelve a intentar
+
     def _config(self, tmp_path: Path, minimum: int) -> None:
         conf = tmp_path / "config.toml"
         conf.write_text(conf.read_text(encoding="utf-8").replace("compatibilidad_minima = 60", f"compatibilidad_minima = {minimum}"),
