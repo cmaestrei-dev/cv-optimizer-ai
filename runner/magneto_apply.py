@@ -36,16 +36,41 @@ Answerer = Callable[[list[Question]], dict[str, str]]
 class Session:
     """Las peticiones de la página, con la sesión del navegador del bot. El token nunca se muestra ni se guarda."""
 
+    RENEW_SECONDS = 30  # con la conexión del dueño, la renovación tarda a veces más de 6 s (2026-12-21)
+
     def __init__(self, page):
         self.page = page
         self.token = ""
 
+    def _cookie(self) -> str:
+        return next((c["value"] for c in self.page.context.cookies(WEB) if c["name"] == "access_token"), "")
+
+    def _accepted(self, token: str) -> bool:
+        self.token = token
+        status, _ = self.get(PROCESSES)
+        return status == 200
+
     def renew(self) -> bool:
+        """Abre el inicio de sesión de Magneto: si la sesión sigue viva, renueva solo el token y vuelve al sitio.
+
+        Se espera, hasta RENEW_SECONDS, a un token que Magneto acepte. Antes se leía la cookie a los 6 s fijos: con la
+        conexión lenta se tomaba el token vencido (401, «pidió iniciar sesión») o ninguno («no tiene sesión») y el bot
+        daba por perdida una sesión que seguía viva (el 14-12 falló dos vueltas y el 15 funcionó sin entrar de nuevo)."""
+        old = self._cookie()
         self.page.goto(LOGIN, wait_until="domcontentloaded")
-        time.sleep(6)
-        cookies = self.page.context.cookies(WEB)
-        self.token = next((c["value"] for c in cookies if c["name"] == "access_token"), "")
-        return bool(self.token)
+        deadline = time.monotonic() + self.RENEW_SECONDS
+        while True:
+            time.sleep(2)
+            token = self._cookie()
+            back = "login.magneto365.com" not in (getattr(self.page, "url", "") or "")
+            if token and (token != old or back) and self._accepted(token):
+                return True
+            if time.monotonic() >= deadline:
+                break
+        if (token := self._cookie()) and self._accepted(token):
+            return True
+        self.token = ""
+        return False
 
     def _headers(self) -> dict:
         return {"Authorization": "Bearer " + self.token, "Origin": WEB, "Referer": WEB + "/", "Accept": "application/json"}

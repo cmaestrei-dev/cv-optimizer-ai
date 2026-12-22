@@ -143,10 +143,54 @@ def test_stops_where_the_page_would_ask_the_person():
     assert rejected.status == "error" and "Invalid body" in rejected.detail
 
 
+def _renewal_page(tokens, accepted, url=magneto_apply.WEB + "/co/trabajos/buscar"):
+    """Una página falsa: la cookie `access_token` va tomando los valores de `tokens` en cada lectura (el último se
+    repite) y Magneto acepta solo los de `accepted`."""
+    reads, visited, asked = [], [], []
+
+    def cookies(_url):
+        value = tokens[min(len(reads), len(tokens) - 1)]
+        reads.append(value)
+        return [{"name": "_ga", "value": "x"}] + ([{"name": "access_token", "value": value}] if value else [])
+
+    def get(url, headers, timeout):
+        token = headers["Authorization"].removeprefix("Bearer ")
+        asked.append(token)
+        return SimpleNamespace(status=200 if token in accepted else 401, json=lambda: {"rows": []})
+
+    context = SimpleNamespace(cookies=cookies, request=SimpleNamespace(get=get))
+    page = SimpleNamespace(goto=lambda url, **k: visited.append(url), context=context, url=url)
+    return page, visited, asked
+
+
+def _fake_clock(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(magneto_apply.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    monkeypatch.setattr(magneto_apply.time, "monotonic", lambda: now[0])
+    return now
+
+
 def test_session_renewal_reads_only_the_session_cookie(monkeypatch):
-    visited = []
-    context = SimpleNamespace(cookies=lambda url: [{"name": "_ga", "value": "x"}, {"name": "access_token", "value": "tok"}])
-    page = SimpleNamespace(goto=lambda url, **k: visited.append(url), context=context)
-    monkeypatch.setattr(magneto_apply.time, "sleep", lambda s: None)
+    _fake_clock(monkeypatch)
+    page, visited, _ = _renewal_page(["tok"], {"tok"})
     s = magneto_apply.Session(page)
     assert s.renew() and s.token == "tok" and visited == [magneto_apply.LOGIN]
+
+
+def test_session_renewal_waits_for_the_new_token(monkeypatch):
+    # Caso real (2026-12-14 y 2026-12-21): con la conexión lenta, a los 6 s seguía el token vencido (401) y el bot dejó
+    # Magneto por «sesión perdida», aunque la sesión seguía viva y la página lo renovó segundos después.
+    now = _fake_clock(monkeypatch)
+    page, _, asked = _renewal_page(["vencido", "vencido", "vencido", "vencido", "nuevo"], {"nuevo"},
+                                   url=magneto_apply.LOGIN)
+    s = magneto_apply.Session(page)
+    assert s.renew() and s.token == "nuevo" and now[0] < magneto_apply.Session.RENEW_SECONDS
+    assert "vencido" not in asked  # mientras sigue en la página de inicio de sesión, el viejo no se prueba
+
+
+def test_a_dead_session_is_reported_after_waiting(monkeypatch):
+    now = _fake_clock(monkeypatch)
+    page, _, _ = _renewal_page(["vencido"], set(), url=magneto_apply.LOGIN)  # Magneto pide iniciar sesión
+    s = magneto_apply.Session(page)
+    assert not s.renew() and s.token == "" and now[0] >= magneto_apply.Session.RENEW_SECONDS
+    assert magneto_apply.apply(page, URL, None, answerer, submit=True, session=s).status == "sin_sesion"
