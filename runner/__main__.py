@@ -18,7 +18,7 @@ import getpass
 import re
 import sys
 import unicodedata
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -131,27 +131,89 @@ def _job_key(company: str, title: str) -> tuple[str, str] | None:
     return None if not role or _GENERIC_COMPANY.match(firm) else (firm, role)
 
 
-def _taken_jobs(api: Api) -> list[tuple[str, str, int]]:
-    """(empresa, cargo, postulación) de lo ya enviado o preparado en la app."""
+def _taken_jobs(api: Api) -> list[tuple]:
+    """(empresa, cargo, postulación, día) de lo ya enviado o preparado en la app; el día cuenta para `por_empresa`."""
     try:
         apps = api.get("/applications?view=todas")
         apps = apps["items"] if isinstance(apps, dict) else list(apps)
     except Exception:  # noqa: BLE001 — sin la lista solo se pierde este filtro, nunca la vuelta
         return []
-    return [(*key, a["id"]) for a in apps if isinstance(a, dict) and a.get("status") in _SENT_OR_READY
+    return [(*key, a["id"], str(a.get("applied_on") or a.get("created_at") or "")[:10]) for a in apps
+            if isinstance(a, dict) and a.get("status") in _SENT_OR_READY
             and (key := _job_key(a.get("company") or "", a.get("role") or ""))]
 
 
-def _repeated(taken: list[tuple[str, str, int]], company: str, title: str, app_id: int | None = None) -> str:
+def _repeated(taken: list[tuple], company: str, title: str, app_id: int | None = None) -> str:
     """Motivo si ya hay una postulación a ese cargo en esa empresa (otra que esta), o «»."""
     key = _job_key(company, title)
     if key is None:
         return ""
     firm, role = key
-    for other_firm, other_role, other_id in taken:
+    for other_firm, other_role, other_id, *_ in taken:
         if other_role == role and other_id != app_id and (firm in other_firm or other_firm in firm):
             return f"ya te postulaste a «{title}» en {company}"
     return ""
+
+
+def _crowded(taken: list[tuple], company: str, conf: cfg.Config, app_id: int | None = None,
+             today: date | None = None) -> str:
+    """Motivo si ya hay `por_empresa` postulaciones a esa empresa en 30 días (otras que esta), o «». Con 32 a Stefanini
+    y 15 a Periferia (2026-12), el mismo reclutador veía el nombre en decenas de vacantes."""
+    key = _job_key(company, "cargo")  # solo importa la empresa
+    if not conf.per_company or key is None:
+        return ""
+    since = ((today or date.today()) - timedelta(days=30)).isoformat()
+    firm = key[0]
+    count = sum(1 for other_firm, _, other_id, *day in taken if other_id != app_id
+                and (firm in other_firm or other_firm in firm) and (not day or not day[0] or day[0] >= since))
+    return f"ya van {count} postulaciones a {company} en 30 días (máximo {conf.per_company})" if count >= conf.per_company else ""
+
+
+# Puntería (decisión del dueño, 2026-12-23, tras revisar 734 envíos: el 62 % iba a vacantes con un requisito obligatorio
+# que no cumplía, el 57 % a Bogotá presencial, donde avanzaba el 1,7 %, y las enviadas a los 4-7 días de publicadas
+# tenían menos de la mitad de vistas). Cada regla se activa con su clave de [excluir].
+_REMOTE = re.compile(r"\b(remot|teletrabaj|home office|trabajo en casa|100 ?% virtual)")
+
+
+def targeting_reason(detail: dict, conf: cfg.Config, today: date | None = None) -> str:
+    """Por qué no vale la pena esta vacante analizada por la app («» si pasa): nivel, años, un obligatorio que no se
+    cumple y no se negocia, presencial fuera de `presencial_solo_en`, o publicada hace demasiado."""
+    from runner import watch
+
+    vacancy = detail.get("vacancy") or {}
+    level = watch._norm(str(vacancy.get("seniority") or "")).strip()
+    if level and level in {watch._norm(x).strip() for x in conf.exclude_levels}:
+        return f"es de nivel {vacancy.get('seniority')}"
+    years = vacancy.get("min_years_experience")
+    if conf.max_years and isinstance(years, int | float) and years > conf.max_years:
+        return f"pide {years:g} años de experiencia (máximo {conf.max_years})"
+    for must in detail.get("missing_musts") or []:
+        if any(watch._has(p, watch._norm(str(must))) for p in conf.hard_requirements):
+            return f"pide «{str(must)[:80]}» y no lo cumples"
+    if conf.onsite_places:
+        place = watch._norm(str(vacancy.get("location") or ""))
+        modality = watch._norm(str(vacancy.get("modality") or "")).strip()
+        remote = "remot" in modality or (not modality and _REMOTE.search(watch._norm((detail.get("vacancy_text") or "")[:3000])))
+        anywhere = not re.sub(r"\b(colombia|colombia nacional|nacional|todo el pais)\b|[^a-z ]", "", place).strip()
+        if not remote and not anywhere and not any(watch._has(p, place) for p in conf.onsite_places):
+            return f"es {str(vacancy.get('modality') or 'presencial').lower()} en {vacancy.get('location')}"
+    if conf.max_age_days and (posted := str(detail.get("posted_on") or "")[:10]):
+        try:
+            age = ((today or date.today()) - date.fromisoformat(posted)).days
+        except ValueError:
+            age = 0
+        if age > conf.max_age_days:
+            return f"se publicó hace {age} días (máximo {conf.max_age_days})"
+    return ""
+
+
+def _targeting(api: Api, conf: cfg.Config, app_id: int) -> str:
+    if not (conf.exclude_levels or conf.max_years or conf.hard_requirements or conf.onsite_places or conf.max_age_days):
+        return ""
+    try:
+        return targeting_reason(api.get(f"/applications/{app_id}"), conf)
+    except ApiError:
+        return ""  # sin el detalle solo se pierde este filtro, nunca la vuelta
 
 
 # Nivel de inglés que exige un requisito obligatorio (decisión del dueño, 2026-11-26: «su inglés es básico»; Sutherland,
@@ -287,7 +349,8 @@ def _refresh_alerts(api: Api, *, wait_seconds: int = 300, poll_seconds: int = 15
 def _prepare(api: Api, conf: cfg.Config, state: State, args, *, portal: str, job_id: str, app_id: int,
              score: int | None, url: str) -> bool:
     """Descarta por idioma o compatibilidad, o hace el CV y deja la vacante lista para postular. True si quedó preparada."""
-    if reason := _foreign(api, conf, app_id) or _scam(api, app_id) or _english(api, conf, app_id):
+    if reason := (_foreign(api, conf, app_id) or _scam(api, app_id) or _english(api, conf, app_id)
+                  or _targeting(api, conf, app_id)):
         _discard(api, app_id, f"El bot la omitió: {reason}.")
         state.mark(job_id, "excluida", portal=portal, app=app_id, motivo=reason, puntaje=score)
         print(f"        Omitida: {reason}.")
@@ -370,7 +433,8 @@ def cmd_buscar(args) -> int:
                 state.mark(job_id, "cerrada", portal=portal, app=item["id"])
                 continue
             role, company = item.get("role") or "", item.get("company") or ""
-            if reason := _excluded(SimpleNamespace(title=role, company=company), conf) or _repeated(taken, company, role, item["id"]):
+            if reason := (_excluded(SimpleNamespace(title=role, company=company), conf)
+                          or _repeated(taken, company, role, item["id"]) or _crowded(taken, company, conf, item["id"])):
                 _discard(api, item["id"], f"El bot la omitió: {reason}.")
                 state.mark(job_id, "excluida", portal=portal, app=item["id"], motivo=reason)
                 print(f"  · {role} — {company}: omitida ({reason})")
@@ -398,7 +462,8 @@ def cmd_buscar(args) -> int:
             source = _portal(portal)
             if portal == "linkedin":  # con sesión, solo se abren las ofertas que pasan los filtros
                 source = source(keep=lambda c: not state.seen(c.job_id) and not (
-                    _excluded(c, conf) or _not_included(c.title, conf) or _repeated(taken, c.company, c.title)))
+                    _excluded(c, conf) or _not_included(c.title, conf) or _repeated(taken, c.company, c.title)
+                    or _crowded(taken, c.company, conf)))
             try:
                 cards = source.discover(search)
                 print(f"\n{name} · «{search.keywords}» en {search.place}: {len(cards)} vacantes")
@@ -408,7 +473,8 @@ def cmd_buscar(args) -> int:
                         break
                     if state.seen(card.job_id):
                         continue
-                    if reason := _excluded(card, conf) or _not_included(card.title, conf) or _repeated(taken, card.company, card.title):
+                    if reason := (_excluded(card, conf) or _not_included(card.title, conf)
+                                  or _repeated(taken, card.company, card.title) or _crowded(taken, card.company, conf)):
                         state.mark(card.job_id, "excluida", portal=portal, motivo=reason, cargo=card.title[:120])
                         print(f"  · {card.title} — {card.company}: omitida ({reason})")
                         continue
@@ -1146,7 +1212,8 @@ def _handle_post(api: Api, conf: cfg.Config, post, who: str, state: State | None
     card = SimpleNamespace(title=vacancy.role, company=vacancy.company)
     reason = (scam_reason(text) or _excluded(card, conf) or _not_included(vacancy.role, conf)
               or _foreign(api, conf, vacancy.id) or _abroad(detail, conf) or _english_gap(detail, conf)
-              or _repeated(_taken_jobs(api), vacancy.company, vacancy.role, vacancy.id))
+              or targeting_reason(detail, conf) or _repeated(taken := _taken_jobs(api), vacancy.company, vacancy.role, vacancy.id)
+              or _crowded(taken, vacancy.company, conf, vacancy.id))
     minimum = conf.min_score("linkedin")
     if not reason and (vacancy.score is None or vacancy.score < minimum):
         reason = f"compatibilidad {vacancy.score if vacancy.score is not None else '—'} (mínimo {minimum})"
@@ -1467,7 +1534,7 @@ def _prepare_watched(api: Api, state: State, sites, *, limit: int = WATCH_PER_RO
             continue
         if taken is None:
             taken = _taken_jobs(api)
-        if reason := _repeated(taken, site.name, rec.get("cargo", "")):
+        if reason := _repeated(taken, site.name, rec.get("cargo", "")) or (conf is not None and _crowded(taken, site.name, conf)):
             rec["listo"] = "repetida"
             print(f"  · {site.name}: {rec.get('cargo', '')} — {reason}")
             continue
@@ -1510,8 +1577,8 @@ def _prepare_watched(api: Api, state: State, sites, *, limit: int = WATCH_PER_RO
             _discard(api, vacancy.id, f"El bot la descartó: el cargo de la oferta («{vacancy.role}») no encaja con tus reglas.")
             print(f"  · {site.name}: {vacancy.role} — el cargo de la oferta no encaja: descartada")
             continue
-        if conf is not None and (reason := _english(api, conf, vacancy.id)):
-            rec["listo"] = "ingles"
+        if conf is not None and (reason := _english(api, conf, vacancy.id) or _targeting(api, conf, vacancy.id)):
+            rec["listo"] = "ingles" if "inglés" in reason else "punteria"
             _discard(api, vacancy.id, f"El bot la descartó: {reason}.")
             print(f"  · {site.name}: {vacancy.role} — {reason}: descartada")
             continue

@@ -71,6 +71,13 @@ palabras = ["senior", "lead"]   # palabras completas del cargo que no te interes
 empresas = []
 # solo_idiomas = ["es"]   # omite las vacantes escritas en otros idiomas…
 # salvo_pais = "Colombia" # …salvo las de este país (antes de hacer el CV)
+# Puntería (después del análisis de la app, antes del CV). Sin estas claves no se filtra nada:
+# niveles = ["semi-senior", "senior", "lider"]   # nivel de la vacante según la app
+# anios_maximos = 2           # descarta las que piden más años de experiencia
+# requisitos = ["titulo profesional", "tarjeta profesional", "posgrado"]   # obligatorios que no cumples: se descarta
+# presencial_solo_en = ["medellin", "antioquia"]   # lo presencial o híbrido, solo en estos lugares (lo remoto pasa)
+# dias_publicada = 3          # descarta las publicadas hace más días
+# por_empresa = 3             # como mucho N postulaciones a una misma empresa en 30 días
 
 # Opcional: solo se analizan (con IA) las vacantes cuyo cargo tiene alguna de estas palabras. Una palabra corta
 # («ti», «qa») cuenta completa; una larga, al comienzo de una palabra («desarroll» → «desarrollador»).
@@ -124,6 +131,13 @@ class Config:
     languages: list[str] = field(default_factory=list)  # idiomas de vacante aceptados («es»); vacío = todos
     home_country: str = ""  # en este país se acepta cualquier idioma (p. ej. una vacante en inglés en Colombia)
     english_from: str = ""  # [excluir] ingles_exigido_desde: descartar vacantes que exigen este nivel de inglés o más («B2»)
+    # Puntería ([excluir], 2026-12-23): sin estas claves no se filtra nada
+    exclude_levels: list[str] = field(default_factory=list)  # niveles: seniority de la vacante según la app («senior»)
+    max_years: int = 0  # anios_maximos: descartar si pide más años de experiencia (0 = sin límite)
+    hard_requirements: list[str] = field(default_factory=list)  # requisitos: obligatorios que no cumples y no se negocian
+    onsite_places: list[str] = field(default_factory=list)  # presencial_solo_en: lo no remoto, solo en estos lugares
+    max_age_days: int = 0  # dias_publicada: descartar las publicadas hace más días (0 = sin límite)
+    per_company: int = 0  # por_empresa: postulaciones a una misma empresa en 30 días (0 = sin límite)
     answers: dict[str, str] = field(default_factory=dict)  # banco: «patrón|patrón» → respuesta
     no_evidence: str = "saltar"  # experiencia que el perfil no muestra: "saltar" la vacante, "cero" o "si"
     default_years: int = 2  # con "si": años que se responden si el perfil no muestra más
@@ -253,6 +267,10 @@ def load(path: Path = CONFIG_FILE) -> Config:
     english_from = str(raw.get("excluir", {}).get("ingles_exigido_desde", "")).strip().upper()
     if english_from and english_from not in ("B1", "B2", "C1"):
         raise ConfigError("[excluir] «ingles_exigido_desde» debe ser \"B1\", \"B2\" o \"C1\".")
+    words = lambda key: [w for w in (str(x).strip().lower() for x in exclude.get(key, [])) if w]  # noqa: E731
+    max_years, max_age_days, per_company = (int(exclude.get(k, 0)) for k in ("anios_maximos", "dias_publicada", "por_empresa"))
+    if not (0 <= max_years <= 20 and 0 <= max_age_days <= 60 and 0 <= per_company <= 50):
+        raise ConfigError("[excluir] «anios_maximos» va de 0 a 20, «dias_publicada» de 0 a 60 y «por_empresa» de 0 a 50.")
     mail = raw.get("correo", {})
     mail_from = str(mail.get("remitente", "")).strip()
     if mail_from and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", mail_from, re.I):
@@ -271,6 +289,8 @@ def load(path: Path = CONFIG_FILE) -> Config:
         languages=[str(x).strip().lower()[:2] for x in exclude.get("solo_idiomas", []) if str(x).strip()],
         home_country=str(exclude.get("salvo_pais", "")).strip(),
         english_from=english_from,
+        exclude_levels=words("niveles"), max_years=max_years, hard_requirements=words("requisitos"),
+        onsite_places=words("presencial_solo_en"), max_age_days=max_age_days, per_company=per_company,
         answers={**{str(k): str(v) for k, v in raw.get("respuestas", {}).items()}, **_extra_answers()},
         no_evidence=no_evidence.replace("sí", "si"), default_years=default_years, pause_seconds=(int(pause[0]), int(pause[1])),
         portal_caps=portal_caps, min_scores=min_scores, general_cvs=general_cvs,
