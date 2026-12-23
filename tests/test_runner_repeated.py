@@ -24,11 +24,12 @@ def test_generic_company_names_are_never_compared():
 
 
 def test_taken_comes_from_sent_or_prepared_applications():
-    apps = [{"id": 1, "company": "Stefanini", "role": "QA Tester", "status": "postulada"},
+    apps = [{"id": 1, "company": "Stefanini", "role": "QA Tester", "status": "postulada", "applied_on": "2026-12-20"},
             {"id": 2, "company": "Stefanini", "role": "Help Desk", "status": "descartada"},
-            {"id": 3, "company": "Ceiba", "role": "Tester QA", "status": "cv_generado"},
+            {"id": 3, "company": "Ceiba", "role": "Tester QA", "status": "cv_generado", "created_at": "2026-12-22T10:00:00Z"},
             {"id": 4, "company": "Confidencial", "role": "Programador", "status": "postulada"}]
-    assert cli._taken_jobs(SimpleNamespace(get=lambda path: apps)) == [("stefanini", "qa tester", 1), ("ceiba", "tester qa", 3)]
+    assert cli._taken_jobs(SimpleNamespace(get=lambda path: apps)) == [("stefanini", "qa tester", 1, "2026-12-20"),
+                                                                       ("ceiba", "tester qa", 3, "2026-12-22")]
 
     def broken(path):
         raise RuntimeError("sin red")
