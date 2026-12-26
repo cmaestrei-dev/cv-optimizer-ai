@@ -65,6 +65,7 @@ def test_install_and_remove(tmp_path, monkeypatch):
 @pytest.fixture
 def data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(cfg, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(cli, "_wait_online", lambda *a, **k: True)  # la espera de red se prueba en test_runner_online
     notices = []
     monkeypatch.setattr(cli, "_notify", notices.append)
     return tmp_path, notices

@@ -873,6 +873,37 @@ def _notify(text: str) -> None:
             subprocess.run(["notify-send", "--app-name=CV Optimizer", "Bot de LinkedIn", text], timeout=10, check=False)
 
 
+ONLINE_WAIT_SECONDS = 600  # al prender el computador la red tarda; el 15 y el 26-12 la vuelta murió sin internet en 7 s
+
+
+def _wait_online(url: str, *, wait: float = ONLINE_WAIT_SECONDS, step: float = 15, connect=None, sleep=None,
+                 clock=None) -> bool:
+    """Espera, hasta `wait` segundos, a poder abrir una conexión con el servidor de la app. True si hay red."""
+    import socket
+    import time as _time
+    from urllib.parse import urlsplit
+
+    connect, sleep, clock = connect or socket.create_connection, sleep or _time.sleep, clock or _time.monotonic
+    parts = urlsplit(url)
+    if not parts.hostname:
+        return True  # sin dirección no hay a qué probar: que siga y falle donde siempre
+    address = (parts.hostname, parts.port or (443 if parts.scheme == "https" else 80))
+    deadline, warned = clock() + wait, False
+    while True:
+        try:
+            connect(address, timeout=5).close()
+            if warned:
+                print("Volvió el internet: sigo con la vuelta.")
+            return True
+        except OSError:
+            if clock() >= deadline:
+                return False
+            if not warned:
+                print(f"Sin internet todavía: espero hasta {round(wait / 60)} minutos a que vuelva.")
+                warned = True
+            sleep(step)
+
+
 def cmd_diario(_args) -> int:
     """Una vuelta completa: buscar y luego postular. Nunca corren dos vueltas a la vez."""
     import fcntl
@@ -891,6 +922,14 @@ def cmd_diario(_args) -> int:
         if until := telegram.paused_until():
             print(f"En pausa (pedida por Telegram) hasta {until.astimezone():%Y-%m-%d %H:%M}: no corro esta vuelta.")
             return 0
+        try:
+            api_url = cfg.load().api
+        except cfg.ConfigError:
+            api_url = ""  # el error de configuración sale abajo, donde siempre
+        if api_url and not _wait_online(api_url):
+            print(f"Sin internet después de {round(ONLINE_WAIT_SECONDS / 60)} minutos: no corro esta vuelta. "
+                  "La siguiente lo vuelve a intentar.")
+            return 1
         try:
             conf = cfg.load()
             state = State(cfg.DATA_DIR / "estado.json")
