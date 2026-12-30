@@ -5,6 +5,10 @@
 - El bot abre después ese mismo perfil con Playwright, con el aislamiento normal de Chrome (sin --no-sandbox) y
   el llavero del sistema: Playwright usa por defecto otra llave (--password-store=basic) y no podría leer las
   cookies que guardó el Chrome normal.
+- Excepción: un computador que entra solo a la sesión (sin contraseña) para prender y hacer las vueltas. Ahí el
+  llavero sigue cerrado y Chrome se quedaría esperando su clave; con la palabra «basic» en el archivo
+  `navegador-llavero`, el Chrome normal y el de Playwright usan los dos la llave propia de Chrome
+  (--password-store=basic), solo para este perfil: el llavero del sistema no cambia.
 - No se usan herramientas para ocultar la automatización ni el puerto de depuración (que expondría la sesión).
 """
 
@@ -22,6 +26,7 @@ from pathlib import Path
 from runner.config import DATA_DIR
 
 PROFILE_DIR = DATA_DIR / "navegador"
+STORE_FILE = DATA_DIR / "navegador-llavero"  # «basic»: ver arriba; sin el archivo, el llavero del sistema
 CHALLENGE = ("/checkpoint", "/authwall", "captcha", "/uas/login", "/login")
 SESSION_COOKIE = "li_at"
 # Portal → (dominio de sus cookies, cookie de sesión o None si aún no se conoce, página de inicio de sesión)
@@ -160,6 +165,20 @@ def ensure_display(wait_seconds: int = 600) -> None:
         time.sleep(15)
 
 
+def password_store() -> str | None:
+    """«basic» si el archivo `navegador-llavero` lo pide; None: el llavero del sistema (lo normal)."""
+    try:
+        value = STORE_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return "basic" if value == "basic" else None
+
+
+def _store_args() -> list[str]:
+    store = password_store()
+    return [f"--password-store={store}"] if store else []
+
+
 def open_context(playwright, *, headless: bool = False, wait_seconds: int = 1800):
     if not headless:
         ensure_display()
@@ -168,7 +187,7 @@ def open_context(playwright, *, headless: bool = False, wait_seconds: int = 1800
     # El entorno va explícito: Playwright arrancó antes de `ensure_display` y Chrome heredaría el suyo, sin pantalla.
     return playwright.chromium.launch_persistent_context(
         str(PROFILE_DIR), channel="chrome", headless=headless, chromium_sandbox=True, env=dict(os.environ),
-        ignore_default_args=["--password-store=basic"], viewport={"width": 1280, "height": 860}, locale="es-CO",
+        ignore_default_args=["--password-store=basic"], args=_store_args(), viewport={"width": 1280, "height": 860}, locale="es-CO",
     )
 
 
@@ -186,7 +205,7 @@ def login(portal: str = "linkedin", *, timeout_minutes: int = 25) -> int:
     if has_session(portal=portal):
         print(f"Ya hay una sesión de {NAMES[portal]} guardada en el navegador del bot.")
         return 0
-    process = subprocess.Popen([chrome, f"--user-data-dir={PROFILE_DIR}", "--no-first-run", page],
+    process = subprocess.Popen([chrome, f"--user-data-dir={PROFILE_DIR}", "--no-first-run", *_store_args(), page],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if cookie is None:  # aún no se sabe qué cookie marca la sesión: la persona cierra la ventana al terminar
         before = _cookie_names(domain)
