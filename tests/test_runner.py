@@ -1,6 +1,7 @@
 """Bot local (runner): lectura de LinkedIn, configuración, estado y una vuelta completa contra la API de pruebas."""
 
 import json
+import os
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -477,23 +478,33 @@ def test_bot_profile_can_use_chromes_own_key_instead_of_the_system_keyring(monke
     launched, opened = {}, []
     chromium = SimpleNamespace(launch_persistent_context=lambda path, **kwargs: launched.update(kwargs) or "ctx")
 
+    envs = []
+
     def popen(cmd, **kwargs):
         opened.append(cmd)
+        envs.append(kwargs.get("env"))
         return SimpleNamespace(wait=lambda timeout=None: 0, poll=lambda: 0, send_signal=lambda s: None)
 
     monkeypatch.setattr(browser.subprocess, "Popen", popen)
     monkeypatch.setattr(browser.time, "sleep", lambda s: None)
 
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus")
     browser.open_context(SimpleNamespace(chromium=chromium))  # sin el archivo: el llavero del sistema, como siempre
     assert launched["args"] == [] and launched["ignore_default_args"] == ["--password-store=basic"]
+    assert launched["env"]["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=/run/user/1000/bus"  # el llavero va por el bus
     browser.login("computrabajo")
     assert not any(a.startswith("--password-store") for a in opened[-1])
+    assert envs[-1]["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=/run/user/1000/bus"
 
     (tmp_path / "navegador-llavero").write_text("basic\n")
     browser.open_context(SimpleNamespace(chromium=chromium))
     assert launched["args"] == ["--password-store=basic"]
+    # Sin bus: el portal de secretos de KDE daba otra llave según desde dónde se abriera Chrome y se perdían las sesiones
+    assert launched["env"]["DBUS_SESSION_BUS_ADDRESS"] == "disabled:"
     browser.login("computrabajo")
     assert "--password-store=basic" in opened[-1] and opened[-1][-1].startswith("https://")
+    assert envs[-1]["DBUS_SESSION_BUS_ADDRESS"] == "disabled:"  # `entrar` y la vuelta, con la misma llave
+    assert os.environ["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=/run/user/1000/bus"  # el entorno del bot no cambia
 
     (tmp_path / "navegador-llavero").write_text("kwallet6")  # otra palabra: se ignora, nada de flags inventadas
     assert browser.password_store() is None

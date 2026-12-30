@@ -8,7 +8,9 @@
 - Excepción: un computador que entra solo a la sesión (sin contraseña) para prender y hacer las vueltas. Ahí el
   llavero sigue cerrado y Chrome se quedaría esperando su clave; con la palabra «basic» en el archivo
   `navegador-llavero`, el Chrome normal y el de Playwright usan los dos la llave propia de Chrome
-  (--password-store=basic), solo para este perfil: el llavero del sistema no cambia.
+  (--password-store=basic), solo para este perfil: el llavero del sistema no cambia. Ese Chrome, además, arranca
+  sin el bus de la sesión: con él le pide la llave al portal de secretos del escritorio, que entrega una distinta
+  según desde dónde se abra (la vuelta programada o una terminal), y Chrome borra las cookies que no puede leer.
 - No se usan herramientas para ocultar la automatización ni el puerto de depuración (que expondría la sesión).
 """
 
@@ -179,6 +181,16 @@ def _store_args() -> list[str]:
     return [f"--password-store={store}"] if store else []
 
 
+def _store_env() -> dict[str, str]:
+    """El entorno de Chrome. Con «basic», sin el bus de la sesión (PC de mesa, 2026-12-30): con el bus, Chrome usa la
+    llave del portal de secretos del escritorio, que cambia según desde dónde se abra, y borra las cookies que no puede
+    leer (las sesiones se perdían entre `entrar` y la vuelta). Sin bus usa su llave fija, la misma siempre."""
+    env = dict(os.environ)
+    if password_store() == "basic":
+        env["DBUS_SESSION_BUS_ADDRESS"] = "disabled:"
+    return env
+
+
 def open_context(playwright, *, headless: bool = False, wait_seconds: int = 1800):
     if not headless:
         ensure_display()
@@ -186,7 +198,7 @@ def open_context(playwright, *, headless: bool = False, wait_seconds: int = 1800
     _prepare_profile()
     # El entorno va explícito: Playwright arrancó antes de `ensure_display` y Chrome heredaría el suyo, sin pantalla.
     return playwright.chromium.launch_persistent_context(
-        str(PROFILE_DIR), channel="chrome", headless=headless, chromium_sandbox=True, env=dict(os.environ),
+        str(PROFILE_DIR), channel="chrome", headless=headless, chromium_sandbox=True, env=_store_env(),
         ignore_default_args=["--password-store=basic"], args=_store_args(), viewport={"width": 1280, "height": 860}, locale="es-CO",
     )
 
@@ -206,7 +218,7 @@ def login(portal: str = "linkedin", *, timeout_minutes: int = 25) -> int:
         print(f"Ya hay una sesión de {NAMES[portal]} guardada en el navegador del bot.")
         return 0
     process = subprocess.Popen([chrome, f"--user-data-dir={PROFILE_DIR}", "--no-first-run", *_store_args(), page],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=_store_env())
     if cookie is None:  # aún no se sabe qué cookie marca la sesión: la persona cierra la ventana al terminar
         before = _cookie_names(domain)
         print(f"1. En la ventana que se abrió, entra a {NAMES[portal]} con tu correo y tu contraseña.")
