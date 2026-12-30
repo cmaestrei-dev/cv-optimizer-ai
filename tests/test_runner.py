@@ -463,6 +463,42 @@ def test_chrome_gets_the_display_found_after_playwright_started(monkeypatch, tmp
     assert launched["env"]["DISPLAY"] == ":0"
 
 
+def test_bot_profile_can_use_chromes_own_key_instead_of_the_system_keyring(monkeypatch, tmp_path):
+    """PC de mesa que entra solo a la sesión (2026-12-30): el llavero queda cerrado y Chrome esperaría su clave.
+    Con «basic» en navegador-llavero, el Chrome de `entrar` y el de las vueltas usan la misma llave propia."""
+    from runner import browser
+
+    monkeypatch.setattr(browser, "STORE_FILE", tmp_path / "navegador-llavero")
+    monkeypatch.setattr(browser, "PROFILE_DIR", tmp_path / "navegador")
+    monkeypatch.setattr(browser, "ensure_display", lambda: None)
+    monkeypatch.setattr(browser, "wait_free", lambda wait_seconds: None)
+    monkeypatch.setattr(browser, "_prepare_profile", lambda: None)
+    monkeypatch.setattr(browser.shutil, "which", lambda _: "/usr/bin/google-chrome")
+    launched, opened = {}, []
+    chromium = SimpleNamespace(launch_persistent_context=lambda path, **kwargs: launched.update(kwargs) or "ctx")
+
+    def popen(cmd, **kwargs):
+        opened.append(cmd)
+        return SimpleNamespace(wait=lambda timeout=None: 0, poll=lambda: 0, send_signal=lambda s: None)
+
+    monkeypatch.setattr(browser.subprocess, "Popen", popen)
+    monkeypatch.setattr(browser.time, "sleep", lambda s: None)
+
+    browser.open_context(SimpleNamespace(chromium=chromium))  # sin el archivo: el llavero del sistema, como siempre
+    assert launched["args"] == [] and launched["ignore_default_args"] == ["--password-store=basic"]
+    browser.login("computrabajo")
+    assert not any(a.startswith("--password-store") for a in opened[-1])
+
+    (tmp_path / "navegador-llavero").write_text("basic\n")
+    browser.open_context(SimpleNamespace(chromium=chromium))
+    assert launched["args"] == ["--password-store=basic"]
+    browser.login("computrabajo")
+    assert "--password-store=basic" in opened[-1] and opened[-1][-1].startswith("https://")
+
+    (tmp_path / "navegador-llavero").write_text("kwallet6")  # otra palabra: se ignora, nada de flags inventadas
+    assert browser.password_store() is None
+
+
 class TestAnswerer:
     """Las preguntas de experiencia sin respaldo en el perfil, según `sin_evidencia` (el resto no cambia)."""
 
