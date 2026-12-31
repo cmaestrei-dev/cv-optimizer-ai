@@ -494,6 +494,7 @@ def test_bot_profile_can_use_chromes_own_key_instead_of_the_system_keyring(monke
     assert launched["env"]["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=/run/user/1000/bus"  # el llavero va por el bus
     browser.login("computrabajo")
     assert not any(a.startswith("--password-store") for a in opened[-1])
+    assert "--disable-gpu" in opened[-1]  # la GT 710 del PC de mesa congelaba la ventana de inicio de sesión
     assert envs[-1]["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=/run/user/1000/bus"
 
     (tmp_path / "navegador-llavero").write_text("basic\n")
@@ -876,3 +877,27 @@ def test_scam_postings_are_skipped_before_the_cv():
     assert "pide pagar" in cli.scam_reason("Para continuar debe pagar el curso de primeros auxilios y consignar a la cuenta.")
     real = "Desarrollador Backend Junior\nResponsabilidades:\n- Construir APIs\n- Pruebas\nContratación inmediata."
     assert cli.scam_reason(real) == ""  # «contratación inmediata» sola no basta
+
+
+def test_bot_profile_forgets_saved_tabs_but_keeps_cookies(monkeypatch, tmp_path):
+    """PC de mesa (2026-12-31): con «reabrir la sesión anterior» se acumularon 22 pestañas y cada ventana de `entrar`
+    las cargaba todas antes que la de inicio de sesión. Con Chrome cerrado se borran; las cookies no se tocan."""
+    from runner import browser
+
+    profile = tmp_path / "navegador"
+    for folder, name in (("Sessions", "Session_1"), ("Sessions", "Tabs_1"), ("Sessions_Encrypted", "Session_2")):
+        (profile / "Default" / folder).mkdir(parents=True, exist_ok=True)
+        (profile / "Default" / folder / name).write_bytes(b"x")
+    (profile / "Default" / "Cookies").write_bytes(b"cookies")
+    monkeypatch.setattr(browser, "PROFILE_DIR", profile)
+
+    monkeypatch.setattr(browser, "owner_pid", lambda path: 1234)  # Chrome abierto: el archivo es suyo, no se toca
+    browser._prepare_profile()
+    assert (profile / "Default" / "Sessions" / "Session_1").exists()
+
+    monkeypatch.setattr(browser, "owner_pid", lambda path: None)
+    browser._prepare_profile()
+    assert not list((profile / "Default" / "Sessions").iterdir())
+    assert not list((profile / "Default" / "Sessions_Encrypted").iterdir())
+    assert (profile / "Default" / "Cookies").read_bytes() == b"cookies"
+    browser._forget_tabs(tmp_path / "nuevo")  # perfil sin carpetas todavía: no hace nada
