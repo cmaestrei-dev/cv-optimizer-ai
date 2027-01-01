@@ -11,6 +11,11 @@
   (--password-store=basic), solo para este perfil: el llavero del sistema no cambia. Ese Chrome, además, arranca
   sin el bus de la sesión: con él le pide la llave al portal de secretos del escritorio, que entrega una distinta
   según desde dónde se abra (la vuelta programada o una terminal), y Chrome borra las cookies que no puede leer.
+- Chrome va sin aceleración gráfica, en `entrar` y en las vueltas: en el PC de mesa (GT 710 con nouveau) la ventana
+  dejaba de dibujar aunque la página cargaba por detrás, y la vuelta se quedaba 4 horas esperando a Playwright (que
+  espera cuadros dibujados para hacer clic). Para llenar formularios no hace falta.
+- Chrome reabre la sesión anterior (así guarda las cookies «de sesión»), pero no sus pestañas: se borran con Chrome
+  cerrado, porque se acumulaban (22 en el PC de mesa) y cada ventana nueva las cargaba todas.
 - No se usan herramientas para ocultar la automatización ni el puerto de depuración (que expondría la sesión).
 """
 
@@ -90,11 +95,21 @@ def _keep_sessions(profile: Path = PROFILE_DIR) -> None:
     os.replace(tmp, prefs)
 
 
+def _forget_tabs(profile: Path = PROFILE_DIR) -> None:
+    """Borra las pestañas guardadas (no las cookies): con «reabrir la sesión anterior», Chrome las vuelve a cargar todas
+    en cada ventana. Solo con Chrome cerrado."""
+    for folder in ("Sessions", "Sessions_Encrypted"):
+        for item in (profile / "Default" / folder).glob("*"):
+            if item.is_file():
+                item.unlink()
+
+
 def _prepare_profile() -> None:
     PROFILE_DIR.mkdir(parents=True, exist_ok=True)
     os.chmod(PROFILE_DIR, 0o700)
     if owner_pid(PROFILE_DIR) is None:
         _keep_sessions(PROFILE_DIR)
+        _forget_tabs(PROFILE_DIR)
 
 
 class BrowserUnavailableError(RuntimeError):
@@ -199,7 +214,7 @@ def open_context(playwright, *, headless: bool = False, wait_seconds: int = 1800
     # El entorno va explícito: Playwright arrancó antes de `ensure_display` y Chrome heredaría el suyo, sin pantalla.
     return playwright.chromium.launch_persistent_context(
         str(PROFILE_DIR), channel="chrome", headless=headless, chromium_sandbox=True, env=_store_env(),
-        ignore_default_args=["--password-store=basic"], args=_store_args(), viewport={"width": 1280, "height": 860}, locale="es-CO",
+        ignore_default_args=["--password-store=basic"], args=[*_store_args(), "--disable-gpu"], viewport={"width": 1280, "height": 860}, locale="es-CO",
     )
 
 
@@ -217,7 +232,7 @@ def login(portal: str = "linkedin", *, timeout_minutes: int = 25) -> int:
     if has_session(portal=portal):
         print(f"Ya hay una sesión de {NAMES[portal]} guardada en el navegador del bot.")
         return 0
-    process = subprocess.Popen([chrome, f"--user-data-dir={PROFILE_DIR}", "--no-first-run", *_store_args(), page],
+    process = subprocess.Popen([chrome, f"--user-data-dir={PROFILE_DIR}", "--no-first-run", "--disable-gpu", *_store_args(), page],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=_store_env())
     if cookie is None:  # aún no se sabe qué cookie marca la sesión: la persona cierra la ventana al terminar
         before = _cookie_names(domain)
