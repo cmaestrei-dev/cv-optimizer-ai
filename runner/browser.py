@@ -11,8 +11,9 @@
   (--password-store=basic), solo para este perfil: el llavero del sistema no cambia. Ese Chrome, además, arranca
   sin el bus de la sesión: con él le pide la llave al portal de secretos del escritorio, que entrega una distinta
   según desde dónde se abra (la vuelta programada o una terminal), y Chrome borra las cookies que no puede leer.
-- La ventana de `entrar` va sin aceleración gráfica: en el PC de mesa (GT 710 con nouveau) se congelaba sin dibujar
-  la página aunque esta cargaba por detrás. Para una página de inicio de sesión no hace falta.
+- Chrome va sin aceleración gráfica, en `entrar` y en las vueltas: en el PC de mesa (GT 710 con nouveau) la ventana
+  dejaba de dibujar aunque la página cargaba por detrás, y la vuelta se quedaba 4 horas esperando a Playwright (que
+  espera cuadros dibujados para hacer clic). Para llenar formularios no hace falta.
 - Chrome reabre la sesión anterior (así guarda las cookies «de sesión»), pero no sus pestañas: se borran con Chrome
   cerrado, porque se acumulaban (22 en el PC de mesa) y cada ventana nueva las cargaba todas.
 - No se usan herramientas para ocultar la automatización ni el puerto de depuración (que expondría la sesión).
@@ -213,7 +214,7 @@ def open_context(playwright, *, headless: bool = False, wait_seconds: int = 1800
     # El entorno va explícito: Playwright arrancó antes de `ensure_display` y Chrome heredaría el suyo, sin pantalla.
     return playwright.chromium.launch_persistent_context(
         str(PROFILE_DIR), channel="chrome", headless=headless, chromium_sandbox=True, env=_store_env(),
-        ignore_default_args=["--password-store=basic"], args=_store_args(), viewport={"width": 1280, "height": 860}, locale="es-CO",
+        ignore_default_args=["--password-store=basic"], args=[*_store_args(), "--disable-gpu"], viewport={"width": 1280, "height": 860}, locale="es-CO",
     )
 
 

@@ -490,7 +490,7 @@ def test_bot_profile_can_use_chromes_own_key_instead_of_the_system_keyring(monke
 
     monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus")
     browser.open_context(SimpleNamespace(chromium=chromium))  # sin el archivo: el llavero del sistema, como siempre
-    assert launched["args"] == [] and launched["ignore_default_args"] == ["--password-store=basic"]
+    assert launched["args"] == ["--disable-gpu"] and launched["ignore_default_args"] == ["--password-store=basic"]
     assert launched["env"]["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=/run/user/1000/bus"  # el llavero va por el bus
     browser.login("computrabajo")
     assert not any(a.startswith("--password-store") for a in opened[-1])
@@ -499,7 +499,7 @@ def test_bot_profile_can_use_chromes_own_key_instead_of_the_system_keyring(monke
 
     (tmp_path / "navegador-llavero").write_text("basic\n")
     browser.open_context(SimpleNamespace(chromium=chromium))
-    assert launched["args"] == ["--password-store=basic"]
+    assert launched["args"] == ["--password-store=basic", "--disable-gpu"]
     # Sin bus: el portal de secretos de KDE daba otra llave según desde dónde se abriera Chrome y se perdían las sesiones
     assert launched["env"]["DBUS_SESSION_BUS_ADDRESS"] == "disabled:"
     browser.login("computrabajo")
